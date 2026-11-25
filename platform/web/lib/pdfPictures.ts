@@ -211,7 +211,14 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
         const pageNo = /^(page\s*)?#(\s*(of|\/)\s*#)?$/i.test(norm(l.text)) && (l.top < p.H * 0.08 || l.bottom > p.H * 0.92);
         return repeated || pageNo;
       });
-      furniture.set(p.n, f);
+      // A header/footer sits above or below ALL the page's other text. A
+      // lone number in the middle of the page is content (the 4 under a
+      // π/4 fraction, a subscript), never a page number — blanking it once
+      // turned sin(30t − π/4) into sin(30t − π).
+      const body = p.lines.filter((l) => !f.includes(l));
+      const bodyTop = Math.min(...body.map((l) => l.top));
+      const bodyBottom = Math.max(...body.map((l) => l.bottom));
+      furniture.set(p.n, f.filter((l) => !body.length || l.bottom <= bodyTop || l.top >= bodyBottom));
     }
 
     // The text column (doc-wide): crops use this width so every question
