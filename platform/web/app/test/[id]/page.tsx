@@ -106,6 +106,16 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState(0); // seconds
+  // When the time runs out (client clock). The countdown is worked out from
+  // this rather than ticked down, so it can't stall in a background tab, and
+  // it follows the server's deadline — the clock keeps running while paused
+  // (lib/examClock).
+  const deadlineRef = useRef(0);
+  const submittedRef = useRef(false); // no autosave may land after submit
+  const setTimeLeft = (sec: number) => {
+    deadlineRef.current = Date.now() + Math.max(0, sec) * 1000;
+    setRemaining(Math.max(0, Math.ceil(sec)));
+  };
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [resumed, setResumed] = useState(false);
@@ -163,13 +173,16 @@ export default function TestPage({ params }: { params: { id: string } }) {
         setQuestions(d.questions || []);
         // Resume a paused attempt if one was saved.
         const prog = p?.progress;
-        if (prog && prog.answers && Object.keys(prog.answers).length >= 0 && prog.remaining > 0) {
+        // Time left comes from the server's deadline; 0 means the time ran
+        // out while the student was away — their saved answers are restored
+        // and submitted straight away (the submit-at-0 effect below).
+        if (prog && prog.answers && typeof prog.remaining === "number") {
           setAnswers(prog.answers || {});
           setVisited(prog.visited || {});
           setMarked(prog.marked || {});
           const resumeQId = prog.currentQId || (d.questions || [])[0]?.id || null;
           setCurrentQId(resumeQId);
-          setRemaining(prog.remaining);
+          setTimeLeft(prog.remaining);
           setResumed(true);
           setPhase("attempt");
           // Pick up per-question timing where the student left off, rather
@@ -202,11 +215,11 @@ export default function TestPage({ params }: { params: { id: string } }) {
   }, [params.id, router]);
 
   async function saveProgress(showBusy = false) {
-    if (!session || phase !== "attempt") return;
+    if (!session || phase !== "attempt" || submittedRef.current) return;
     if (showBusy) setSaving(true);
     try {
       flushActive();
-      await fetch(`/api/tests/${params.id}/progress`, {
+      const r = await fetch(`/api/tests/${params.id}/progress`, {
         method: "PUT",
         // keepalive: still delivered if the page is closing (app's ⎋ button,
         // Back, switching apps).
@@ -214,6 +227,11 @@ export default function TestPage({ params }: { params: { id: string } }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ answers, remaining, visited, marked, currentQId, qTime: qTimeRef.current }),
       });
+      // follow the server's clock (it is fixed when the exam starts)
+      const d = await r.json().catch(() => null);
+      if (typeof d?.left === "number" && Math.abs(d.left - (deadlineRef.current - Date.now()) / 1000) > 2) setTimeLeft(d.left);
+    } catch {
+      // offline — the local clock keeps counting; the next save catches up
     } finally {
       if (showBusy) setSaving(false);
     }
@@ -274,7 +292,10 @@ export default function TestPage({ params }: { params: { id: string } }) {
 
   useEffect(() => {
     if (phase !== "attempt" || remaining <= 0) return;
-    const t = setInterval(() => setRemaining((r) => (r <= 1 ? 0 : r - 1)), 1000);
+    const t = setInterval(
+      () => setRemaining(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000))),
+      1000
+    );
     return () => clearInterval(t);
   }, [phase, remaining]);
 
@@ -383,7 +404,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
   );
 
   function beginAttempt() {
-    setRemaining((test?.durationMin || 0) * 60);
+    setTimeLeft((test?.durationMin || 0) * 60);
     const firstQ = currentQId || sections[0]?.questions[0]?.id || null;
     if (firstQ) {
       markVisited(firstQ);
@@ -396,6 +417,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
   async function submit() {
     if (submitting || !session) return;
     setSubmitting(true);
+    submittedRef.current = true;
     flushActive();
     const payload = {
       userId: session.id,
@@ -549,6 +571,10 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 remaining. The test will submit itself automatically when the time expires.
               </li>
               <li>
+                <span className="font-medium text-slate-700">Pause &amp; exit</span> saves your answers, but the clock
+                keeps running while you are away. When the time is over, the answers you saved are submitted.
+              </li>
+              <li>
                 Each question has a status shown in the question palette on the right, using the following colors:
               </li>
               <li>
@@ -591,7 +617,9 @@ export default function TestPage({ params }: { params: { id: string } }) {
             <div className="flex-1 space-y-4">
               {resumed && (
                 <div className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-700 ring-1 ring-blue-100">
-                  Resumed your paused attempt — answers and time were restored.
+                  {remaining > 0
+                    ? "Resumed your test — your answers were restored. The clock kept running while you were away."
+                    : "Your time ran out while you were away — submitting the answers you saved…"}
                 </div>
               )}
 
