@@ -8,6 +8,7 @@ import MathText from "@/components/MathText";
 import BoardPicker from "@/components/BoardPicker";
 import CmdsShell from "@/components/CmdsShell";
 import PictureButton, { pastePicture } from "@/components/PictureButton";
+import PictureOnly, { isPictureOnly, useEditing } from "@/components/PictureOnly";
 import { LETTERS, parseAnswerKey, parseNumericKey, parseSolutions, splitOptions, splitQuestionBlocks } from "@/lib/questionImport";
 
 // Bulk-import many single-correct MCQs at once from a pasted question bank +
@@ -52,6 +53,7 @@ export default function BulkImportQuestionsPage() {
   const [boardIds, setBoardIds] = useState<string[]>([]);
   const [difficulty, setDifficulty] = useState("MODERATE");
   const [rows, setRows] = useState<ParsedRow[] | null>(null);
+  const editing = useEditing();
   const [step, setStep] = useState<"input" | "review" | "done">("input");
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{ done: number; failed: number; errors: string[] } | null>(null);
@@ -540,6 +542,10 @@ export default function BulkImportQuestionsPage() {
                 </div>
               </div>
 
+              {isPictureOnly(r.content) && !editing.isOpen(`${i}q`) ? (
+                <PictureOnly className="mt-2 text-sm" value={r.content} onEdit={() => editing.openField(`${i}q`)} />
+              ) : (
+                <>
               <textarea
                 value={r.content}
                 onChange={(e) => updateRow(i, { content: e.target.value })}
@@ -554,6 +560,8 @@ export default function BulkImportQuestionsPage() {
                 <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
                   <MathText>{r.content}</MathText>
                 </div>
+              )}
+                </>
               )}
 
               {r.layout === "numerical" && (
@@ -583,6 +591,10 @@ export default function BulkImportQuestionsPage() {
                     />
                     <span className="w-5 text-xs font-medium text-slate-400">{LETTERS[oi]})</span>
                     <div className="flex-1">
+                      {isPictureOnly(opt) && !editing.isOpen(`${i}o${oi}`) ? (
+                        <PictureOnly className="text-sm" value={opt} onEdit={() => editing.openField(`${i}o${oi}`)} />
+                      ) : (
+                        <>
                       <input
                         value={opt}
                         onChange={(e) => updateOption(i, oi, e.target.value)}
@@ -593,6 +605,8 @@ export default function BulkImportQuestionsPage() {
                         <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
                           <MathText>{opt}</MathText>
                         </div>
+                      )}
+                        </>
                       )}
                     </div>
                     <PictureButton compact fieldRef={{ current: null }} value={opt} onChange={(v) => updateOption(i, oi, v)} />
@@ -607,6 +621,10 @@ export default function BulkImportQuestionsPage() {
               )}
               <div className="mt-3">
                 <label className="text-xs font-medium text-slate-500">Solution</label>
+                {isPictureOnly(r.solution) && !editing.isOpen(`${i}s`) ? (
+                  <PictureOnly className="mt-1 text-xs" value={r.solution} onEdit={() => editing.openField(`${i}s`)} />
+                ) : (
+                  <>
                 <textarea
                   value={r.solution}
                   onChange={(e) => updateRow(i, { solution: e.target.value })}
@@ -619,6 +637,8 @@ export default function BulkImportQuestionsPage() {
                   <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-xs text-slate-700">
                     <MathText>{r.solution}</MathText>
                   </div>
+                )}
+                  </>
                 )}
               </div>
               {!r.correctLetter && r.layout !== "numerical" && (
