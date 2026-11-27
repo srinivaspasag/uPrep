@@ -125,10 +125,12 @@ function bodySize(items: Item[]): number {
   return best;
 }
 
-const QNUM = /^\d{1,3}\.(\s|$)/;
+// A question number starting a line: "12." "Q12." "Q.12" — or "12)" from 5
+// up (1)–4) are option labels, which sit in the right half of 2x2 grids).
+const QNUM = /^(?:Q\.?\s*\d{1,3}[.):]?|\d{1,3}\.|(?:[5-9]|\d{2,3})\))(\s|$)/i;
 const LABEL_ONLY = /^\(?([1-4a-dA-D]|i{1,3}|iv)\)$/;
 
-export function pageText(rawItems: any[], pageWidth: number, images: PlacedImage[] = []): string {
+export function pageText(rawItems: any[], pageWidth: number, images: PlacedImage[] = [], pageHeight = 0): string {
   const items: Item[] = rawItems
     .filter((i) => typeof i?.str === "string" && i.str.length)
     // Rotated text is a watermark (e.g. the diagonal institute name on
@@ -142,7 +144,9 @@ export function pageText(rawItems: any[], pageWidth: number, images: PlacedImage
   // question, "2 × 10 and" left without its power) — then attached to the
   // line it touches.
   const bodyPt = bodySize(items);
-  const small = (it: Item) => bodyPt > 0 && (it.size || 0) > 0 && (it.size || 0) <= bodyPt * 0.82;
+  // ≤ 86% of body size: typeset papers set powers at 60–70%, but papers
+  // made from Word/HTML (a browser's <sup>/<sub>) use ~83%.
+  const small = (it: Item) => bodyPt > 0 && (it.size || 0) > 0 && (it.size || 0) <= bodyPt * 0.86;
   const held = items.filter(small);
   const main = items.filter((it) => !small(it));
 
@@ -189,6 +193,14 @@ export function pageText(rawItems: any[], pageWidth: number, images: PlacedImage
     for (const x of l.items)
       if (x.onBase && sups.some((s) => s.x < x.x + x.w - 0.5 && x.x < s.x + s.w - 0.5)) x.script = "sub";
   }
+  // Page numbers ("3", "Page 3", "3 / 12") in the top/bottom 8% of the page
+  // are not question text — they ended up in the last option on the page.
+  if (pageHeight > 0)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const t = lines[i].items.map((x) => x.s).join(" ").replace(/\s+/g, " ").trim();
+      if ((lines[i].y < pageHeight * 0.08 || lines[i].y > pageHeight * 0.92) && /^(page\s*)?\d{1,3}(\s*(of|\/)\s*\d{1,3})?$/i.test(t))
+        lines.splice(i, 1);
+    }
   // Each picture is a line of its own, never merged with text beside it.
   for (const im of images) lines.push({ y: im.yTop, items: [{ x: im.x, y: im.yTop, w: im.w, s: im.token }], image: true });
   lines.sort((a, b) => b.y - a.y);
@@ -263,5 +275,5 @@ export function pageText(rawItems: any[], pageWidth: number, images: PlacedImage
 export async function renderPageColumns(pageData: any): Promise<string> {
   const viewport = pageData.getViewport(1);
   const tc = await pageData.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false });
-  return pageText(tc.items || [], viewport.width);
+  return pageText(tc.items || [], viewport.width, [], viewport.height);
 }

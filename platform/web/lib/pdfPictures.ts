@@ -61,6 +61,7 @@ export type CutQuestion = {
   options: Buffer[] | null; // 4 PNGs, or null when kept inside the stem
   text: string; // the text layer of the region (for answer keys / checks)
   note?: string; // why options were kept inside the question picture
+  section?: string; // heading the question sits under, e.g. "PHYSICS - SECTION A"
 };
 export type CutResult = {
   questions: CutQuestion[];
@@ -207,7 +208,18 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
     for (const p of pages) {
       const f = p.lines.filter((l) => {
         const k = norm(l.text) + "@" + Math.round(l.base / (6 * S));
-        const repeated = pages.length >= 2 && seen.get(k)!.size >= Math.max(2, Math.ceil(pages.length * 0.5));
+        const times = seen.get(k)!.size;
+        // Running headers/footers live in the top/bottom bands. A repeated
+        // line mid-page only counts when it is on nearly every page and does
+        // not look like question content: digits are folded into "#", so a
+        // numeric option row ("A) x² + 1", "1) 2 2) 4 …") at the same height
+        // on two pages was being wiped from the question (synthetic S09 Q1).
+        const band = l.top < p.H * 0.12 || l.bottom > p.H * 0.88;
+        const questionish = /(^|\s)[(\[]?([#a-d])[)\].](\s|$)|^\s*(q\.?\s*)?#/i.test(norm(l.text));
+        const repeated =
+          pages.length >= 2 &&
+          times >= Math.max(2, Math.ceil(pages.length * 0.5)) &&
+          (band || (pages.length >= 3 && times >= Math.ceil(pages.length * 0.8) && !questionish));
         const pageNo = /^(page\s*)?#(\s*(of|\/)\s*#)?$/i.test(norm(l.text)) && (l.top < p.H * 0.08 || l.bottom > p.H * 0.92);
         return repeated || pageNo;
       });
@@ -341,9 +353,19 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
         // the rule between the two columns
         const sx = split * W;
         for (let x = Math.max(0, Math.floor(sx - 25 * S)); x < Math.min(W, sx + 25 * S); x++) {
-          let c = 0;
-          for (let y = 0; y < H; y++) c += ink[y * W + x];
-          if (c > H * 0.3) blank(x, 0, x + 1, H);
+          let c = 0,
+            run = 0,
+            longest = 0;
+          for (let y = 0; y < H; y++) {
+            c += ink[y * W + x];
+            run = ink[y * W + x] ? run + 1 : 0;
+            if (run > longest) longest = run;
+          }
+          // Long overall, or one unbroken stroke over 8% of the page: on a
+          // last page the columns (and the rule between them) can be short
+          // (synthetic S29/S38). A bare count can't be lowered — letters
+          // stacked at the right column's margin add up too (NEET split Q6).
+          if (c > H * 0.3 || longest > H * 0.08) blank(x, 0, x + 1, H);
         }
       }
       bounds.set(n, { x0: bx0, x1: bx1 });
@@ -359,7 +381,11 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
     const cropX = (fi: number) => {
       const f = frames[fi];
       const b = bounds.get(f.page) || { x0: 0, x1: Infinity };
-      return { x0: Math.max(b.x0 + 2, f.x0), x1: Math.min(b.x1 - 2, f.x1) };
+      // Single-column papers: allow anything up to the page border. The text
+      // layer's right edge is not where printing stops — maths drawn as
+      // shapes and long arrow chains run past it (NEET GT-01 Q147 was cut
+      // off at "Ejaculatoryduc"). Pictures are trimmed back to their ink.
+      return { x0: Math.max(b.x0 + 2, f.x0), x1: twoCol ? Math.min(b.x1 - 2, f.x1) : b.x1 - 2 };
     };
     const rowBlank = (r: Raster, y: number, x0: number, x1: number) => {
       const o = y * r.W;
@@ -465,15 +491,61 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
         0.01
       )
     );
+    // "12)" numbering: only when the paper clearly numbers questions that way
+    // — some line starts with "N)" for N ≥ 5 (option labels stop at 4), and
+    // "1)" starts a line about once per section, not in every question (as
+    // it does when "1)" … "4)" are the option labels).
+    const parenStarts = frames.flatMap((f) => f.lines.map((l) => l.items[0].s.trim().match(/^(\d{1,3})\s*\)/)).filter(Boolean)) as RegExpMatchArray[];
+    // Digit labels "1)"…"4)" acting as options anywhere: two on one line
+    // ("1) 50 N 2) 100 N"), or a "1)" line directly followed by a "2)" line.
+    const digitOptions = frames.some((f) =>
+      f.lines.some(
+        (l, i) =>
+          /(^|\s)[1-4]\)\s.*\s[1-4]\)(\s|$)/.test(l.text) ||
+          (/^\s*1\)/.test(l.items[0].s) && i + 1 < f.lines.length && /^\s*2\)/.test(f.lines[i + 1].items[0].s))
+      )
+    );
+    // A paper that already numbers questions "1." / "Q1" never uses "1)" for
+    // them (long "1) Statement …" options wrap, so the line test above can
+    // miss them: synthetic S35).
+    const plainNums = new Set(
+      frames.flatMap((f) => f.lines.map((l) => l.items[0].s.trim().match(/^(?:Q\.?\s*(\d{1,3})\s*[.:)]?|(\d{1,3})\s*[.:])\s+\S/i)).filter(Boolean).map((m) => (m as RegExpMatchArray)[1] || (m as RegExpMatchArray)[2]))
+    );
+    const parenNums =
+      !(plainNums.has("1") && plainNums.has("2")) &&
+      ((!digitOptions && parenStarts.length >= 2) ||
+      (parenStarts.some((m) => +m[1] >= 5) &&
+      parenStarts.filter((m) => m[1] === "1").length <= 1 + frames.reduce((n, f) => n + f.lines.filter((l) => /\bSECTION\b|^(PART|PHYSICS|CHEMISTRY|MATHEMATICS|MATHS|BIOLOGY|BOTANY|ZOOLOGY)\b/i.test(l.text) && l.text === l.text.toUpperCase()).length, 0)));
     for (let fi = 0; fi < frames.length; fi++)
       for (const l of frames[fi].lines) {
         const it = l.items[0];
         const m = it.s.trim().match(NUM);
         if (!m) continue;
-        // "12." / "Q12" / "12" alone — never an option label like "1)" or "(1)".
-        if (/^\(/.test(it.s.trim()) || /^\d{1,3}\s*\)/.test(it.s.trim())) continue;
+        // "12." / "Q12" / "12" alone — never an option label like "(1)", nor
+        // "1)" unless the paper numbers its questions "12)".
+        if (/^\(/.test(it.s.trim()) || (!parenNums && /^\d{1,3}\s*\)/.test(it.s.trim()))) continue;
         cands.push({ num: parseInt(m[1], 10), fi, item: it, line: l, rel: it.x - sideLeft[sideOf(fi)] });
       }
+    const HEADING = /\bSECTION\b|^(PART|PHYSICS|CHEMISTRY|MATHEMATICS|MATHS|BIOLOGY|BOTANY|ZOOLOGY)\b|^\W*END\b|ALL THE BEST/i;
+    const isHeading = (l: Line) => HEADING.test(l.text) && l.text === l.text.toUpperCase() && !/^\(?\d/.test(l.text);
+    // Subject/section headings ("PHYSICS - SECTION A", "CHEMISTRY - SECTION",
+    // "PART B") in reading order. Each question is labelled with the last one
+    // above it, and numbering may restart at 1 after one (papers that number
+    // every subject 1…45).
+    const sectionHeads: { fi: number; top: number; text: string }[] = [];
+    for (let fi = 0; fi < frames.length; fi++)
+      for (const l of frames[fi].lines)
+        if (isHeading(l) && !/^\W*END\b|ALL THE BEST/i.test(l.text))
+          sectionHeads.push({ fi, top: l.top, text: l.text.replace(/\s+/g, " ").trim() });
+    const before = (fi: number, top: number, h: { fi: number; top: number }) => h.fi < fi || (h.fi === fi && h.top < top);
+    const sectionAt = (c: { fi: number; line: Line }) => {
+      let s: string | undefined;
+      for (const h of sectionHeads) if (before(c.fi, c.line.top, h)) s = h.text;
+      return s;
+    };
+    const headingBetween = (p: { fi: number; line: Line }, c: { fi: number; line: Line }) =>
+      sectionHeads.some((h) => before(c.fi, c.line.top, h) && !before(p.fi, p.line.top + 1, h));
+
     // Pick the left margin whose numbers form the longest 1, 2, 3 … run.
     // Each column picks its own margin (combinations tried for two-column
     // papers, where left and right margins can differ by a few points).
@@ -494,6 +566,10 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
           // tolerate one or two numbers the text layer lost
           run.push(c);
           want = c.num + 1;
+        } else if (c.num === 1 && run.length && headingBetween(run[run.length - 1], c)) {
+          // numbering restarts under a new subject/section heading
+          run.push(c);
+          want = 2;
         }
       if (run.length > anchors.length || (run.length === anchors.length && run.length && run[0].rel < anchors[0].rel))
         anchors = run;
@@ -502,7 +578,7 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       console.error("frames", frames.length, "twoCol", twoCol, "split", split.toFixed(3), "cands", cands.map((c) => `${c.num}@f${c.fi}:${(c.rel / S).toFixed(0)}`).join(" "));
     const missing: number[] = [];
     anchors.forEach((a, i) => {
-      const prev = i ? anchors[i - 1].num : 0;
+      const prev = i && anchors[i - 1].num < a.num ? anchors[i - 1].num : 0;
       for (let k = prev + 1; k < a.num; k++) missing.push(k);
     });
     if (!anchors.length) {
@@ -510,9 +586,6 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       return { questions: [], missing, pages: pages.length, warnings };
     }
     if (twoCol) warnings.push("Two-column paper: questions were read left column first, then right.");
-
-    const HEADING = /\bSECTION\b|^(PART|PHYSICS|CHEMISTRY|MATHEMATICS|MATHS|BIOLOGY|BOTANY|ZOOLOGY)\b|^\W*END\b|ALL THE BEST/i;
-    const isHeading = (l: Line) => HEADING.test(l.text) && l.text === l.text.toUpperCase() && !/^\(?\d/.test(l.text);
 
     // ---- 4. regions ---------------------------------------------------------
     const questions: CutQuestion[] = [];
@@ -542,18 +615,33 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
     ): Promise<{ ok: true; piece: number; stemEnd: number; options: Buffer[] } | { ok: false; why: string }> => {
       type Lab = { k: number; style: string; piece: number; x: number; end: number; top: number; base: number; h: number; lineStart: boolean; merged: boolean };
       const labs: Lab[] = [];
-      const LAB = /(^|\s)(\(?)([1-4]|[a-d]|[A-D])\)(?=\s|$)/g;
+      // "1)" "(1)" "a)" "(a)" "A)" "(A)", bracketed "[A]" "[a]" "[1]", and
+      // "A." "a." (letters only: "1." is a question number).
+      const LAB = /(^|\s)([(\[]?)([1-4]|[a-d]|[A-D])([)\].])(?=\s|$)/g;
       for (const { piece, line } of regionLines)
         for (let j = 0; j < line.items.length; j++) {
           const it = line.items[j];
           const prev = j ? line.items[j - 1] : null;
           for (const m of Array.from(it.s.matchAll(LAB))) {
             const idx = (m.index ?? 0) + m[1].length;
+            const open = m[2],
+              close = m[4];
+            if (open === "(" && close !== ")") continue;
+            if (open === "[" && close !== "]") continue;
+            if (!open && close === "]") continue;
+            if (close === "." && (open || /\d/.test(m[3]))) continue;
+            // "3)" that closes a bracket opened earlier in the same run is
+            // option TEXT, not a label: "(0, 3)" in NEET GT-01 Q44 was taken
+            // for label 3) and split that option in two.
+            if (!m[2]) {
+              const before = it.s.slice(0, idx);
+              if ((before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length) continue;
+            }
             const lineStart = !prev && !it.s.slice(0, idx).trim();
-            const len = m[2].length + 2;
+            const len = open.length + 2;
             const ch = m[3];
             const k = /\d/.test(ch) ? +ch : ch.toLowerCase().charCodeAt(0) - 96;
-            const style = (m[2] ? "(" : "") + (/\d/.test(ch) ? "1" : /[a-d]/.test(ch) ? "a" : "A");
+            const style = open + (/\d/.test(ch) ? "1" : /[a-d]/.test(ch) ? "a" : "A") + close;
             const per = it.w / Math.max(1, it.s.length);
             labs.push({ k, style, piece, x: it.x + per * idx, end: it.x + per * (idx + len), top: it.y, base: it.base, h: it.h, lineStart, merged: idx > 0 });
           }
@@ -615,15 +703,45 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
           return false;
         };
         const est = Math.round(l.x);
-        let bestX = -1;
+        // Candidates: points where print starts after a blank gap. Take the
+        // one with the WIDEST gap before it (nearest on a tie): labels are
+        // spaced well apart from the option before them, while the "3" in
+        // "(0, 3)" or the ")" in "4)" follows only a letter gap or a space
+        // (NEET GT-01 Q44: "2) (0, 3)  3) (3, 0)" was split at "(0, | 3)").
+        const gapBefore = (xx: number) => {
+          let g = 0;
+          while (g < 80 * (S / 2) && xx - g - 1 > 0 && !band(xx - g - 1)) g++;
+          return g;
+        };
+        let bestX = -1,
+          bestGap = -1,
+          bestD = 0;
         for (let d = 0; d <= 25 * (S / 2); d++)
           for (const xx of [est - d, est + d]) {
-            if (bestX < 0 && xx > 5 && xx < r.W && band(xx) && ![1, 2, 3, 4, 5].some((g) => band(xx - g))) bestX = xx;
+            if (xx <= 5 || xx >= r.W || !band(xx) || [1, 2, 3, 4, 5].some((g) => band(xx - g))) continue;
+            const g = gapBefore(xx);
+            if (g > bestGap || (g === bestGap && d < bestD)) {
+              bestX = xx;
+              bestGap = g;
+              bestD = d;
+            }
           }
         if (bestX >= 0) {
           const w = l.end - l.x;
+          // The label's real printed width: its glyphs up to the first
+          // word-sized gap. Character-count estimates left the ")" of "4)"
+          // in the option picture (") π2p", GT-01 Q33).
+          const space = Math.max(3, Math.round(l.h * 0.2));
+          let end = -1;
+          for (let xx = bestX, blank = 0; xx < Math.min(r.W, bestX + 3 * w + space); xx++) {
+            if (band(xx)) blank = 0;
+            else if (++blank >= space) {
+              end = xx - blank + 1;
+              break;
+            }
+          }
           l.x = bestX;
-          l.end = bestX + w;
+          l.end = end > bestX && end - bestX <= 2.5 * w ? end : bestX + w;
         }
       }
       const flat = rows.flat().map((l) => l.k);
@@ -718,15 +836,22 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       }
       if (lost > 12) return `${lost} printed pixels fell outside the pictures`;
       // a text run is cut through when no single picture holds all its print
-      const LABEL = /\s\(?([1-4]|[a-dA-D])\)\s/;
+      const LABEL = /\s(\(([1-4]|[a-dA-D])\)|\[([1-4]|[a-dA-D])\]|([1-4]|[a-dA-D])\)|[a-dA-D]\.)\s/;
       for (const { piece, line } of regionLines)
         for (const it of line.items) {
           if (skip.has(it) || LABEL.test(` ${it.s} `)) continue;
           const fi = pieces[piece].fi;
           const r = await raster(frames[fi].page);
           const size = it.h / 1.05;
-          const x0 = Math.max(0, Math.ceil(it.x + 1)),
-            x1 = Math.min(r.W, Math.floor(it.x + it.w - 1)),
+          // Only print inside the crop window counts: text that runs under the
+          // page border is cut off in the PDF itself (NEET GT-01 Q147), no
+          // picture can hold it.
+          // Two-column papers keep the column edge: print past it is real
+          // content that the next column's crop would not hold (NEET split
+          // Q155's arrows ran past it and were clipped).
+          const win = twoCol ? { x0: 0, x1: r.W } : cropX(fi);
+          const x0 = Math.max(0, win.x0, Math.ceil(it.x + 1)),
+            x1 = Math.min(r.W, win.x1, Math.floor(it.x + it.w - 1)),
             y0 = Math.max(0, Math.ceil(it.base - size * 0.75)),
             y1 = Math.min(r.H, Math.floor(it.base + size * 0.2));
           const holders = cuts.filter((c) => c.fi === fi && !c.erased && c.box.x1 > x0 && c.box.x0 < x1 && c.box.y1 > y0 && c.box.y0 < y1);
@@ -797,7 +922,9 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
           // find ink, ignoring the number we are about to erase
           const b = inkBoxExcept(r, x0, pc.y0, x1, yEnd, erase);
           if (!b) continue;
-          out.push(png(r, pc.fi, x0, Math.max(pc.y0, b.y0 - PAD), x1, Math.min(yEnd, b.y1 + PAD), erase));
+          // no wider than the text column unless the print itself is
+          const right = Math.min(x1, Math.max(frames[pc.fi].x1, b.x1 + PAD));
+          out.push(png(r, pc.fi, x0, Math.max(pc.y0, b.y0 - PAD), right, Math.min(yEnd, b.y1 + PAD), erase));
         }
         return out;
       };
@@ -808,7 +935,7 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
         const stem = await stemPics(null);
         const bad = await selfCheck(pieces, regionLines, skip);
         if (bad) warnings.push(`Q${a.num}: ${bad} — check this question against the paper.`);
-        questions.push({ num: a.num, stem, options: null, text, note });
+        questions.push({ num: a.num, stem, options: null, text, note, section: sectionAt(a) });
       };
 
       if (kind === "solutions") {
@@ -828,7 +955,7 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       // Anything doubtful: keep the whole question (options included) as one
       // picture rather than risk a wrong split.
       if (bad) await whole(`auto-check: ${bad}`);
-      else questions.push({ num: a.num, stem, options: split.options, text });
+      else questions.push({ num: a.num, stem, options: split.options, text, section: sectionAt(a) });
     }
 
     return { questions, missing, pages: pages.length, warnings };

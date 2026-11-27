@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
@@ -8,7 +8,16 @@ import MathText from "@/components/MathText";
 import BoardPicker from "@/components/BoardPicker";
 import CmdsShell from "@/components/CmdsShell";
 import PictureButton, { pastePicture } from "@/components/PictureButton";
-import { LETTERS, parseAnswerKey, parseNumericKey, parseSolutions, splitOptions, splitQuestionBlocks } from "@/lib/questionImport";
+import {
+  LETTERS,
+  parseAnswerKey,
+  parseAnswerKeySections,
+  parseNumericKey,
+  parseSolutions,
+  sectionInfo,
+  splitOptions,
+  splitQuestionBlocks,
+} from "@/lib/questionImport";
 
 // Bulk-import many single-correct MCQs at once from a pasted question bank +
 // answer key (the common coaching-institute PDF/Word format: "1] question
@@ -37,10 +46,44 @@ type ParsedRow = {
   // picture, "numerical" = no options (numerical-answer question).
   layout?: "options" | "whole" | "numerical";
   numericAnswer?: string; // numerical-answer questions: the correct value
+  // Subject/section heading the question was printed under, e.g.
+  // "PHYSICS - SECTION A" — shown in review, saved as subject + tag.
+  section?: string;
 };
 
+// A field holding nothing but pictures ("![option 1](/uploads/x.png)"): shown
+// as the picture itself, with the raw text only behind "Edit".
+const PICTURE_ONLY = /^\s*(!\[[^\]\n]*\]\([^)\s]+\)\s*)+$/;
+const rowLabel = (r: { num: number; section?: string }) => {
+  const info = sectionInfo(r.section);
+  return info ? `${info.label} · Q${r.num}` : `Q${r.num}`;
+};
+
+// Answer-key lookup for parsed questions. When question numbers restart in
+// each section (two "Q1"s), the key is read section by section too and
+// matched by position; otherwise by number as before.
+function answerLookup(keyText: string, list: { num: number; section?: string }[]): (i: number) => string {
+  const flat = parseAnswerKey(keyText);
+  if (new Set(list.map((q) => q.num)).size === list.length) return (i) => flat[list[i].num] || "";
+  const perSection = parseAnswerKeySections(keyText);
+  const order: string[] = [];
+  const ord = list.map((q) => {
+    const k = q.section || "";
+    if (!order.includes(k)) order.push(k);
+    return order.indexOf(k);
+  });
+  return (i) => (perSection[ord[i]] || {})[list[i].num] || "";
+}
+
 // From POST /api/cmds/questions/cut (lib/pdfPictures).
-type PicQuestion = { num: number; content: string; options: string[] | null; layout: "options" | "whole" | "numerical"; note: string };
+type PicQuestion = {
+  num: number;
+  content: string;
+  options: string[] | null;
+  layout: "options" | "whole" | "numerical";
+  note: string;
+  section?: string;
+};
 type PicSolution = { num: number; content: string; key: string };
 
 export default function BulkImportQuestionsPage() {
@@ -52,6 +95,8 @@ export default function BulkImportQuestionsPage() {
   const [boardIds, setBoardIds] = useState<string[]>([]);
   const [difficulty, setDifficulty] = useState("MODERATE");
   const [rows, setRows] = useState<ParsedRow[] | null>(null);
+  // picture-only fields opened for text editing, keyed "row:field"
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [step, setStep] = useState<"input" | "review" | "done">("input");
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{ done: number; failed: number; errors: string[] } | null>(null);
@@ -153,19 +198,21 @@ export default function BulkImportQuestionsPage() {
   }, [router]);
 
   function runParse() {
-    const answersFromKey = parseAnswerKey(answerKeyText);
+    setEditing({});
     if (picQuestions) {
+      const keyOf = answerLookup(answerKeyText, picQuestions.list);
       const numericKey = parseNumericKey(answerKeyText);
       const sols = new Map((picSolutions?.list || []).map((x) => [x.num, x]));
       const textSols = !picSolutions && solutionsText.trim() ? parseSolutions(solutionsText) : {};
       setRows(
-        picQuestions.list.map((q) => {
+        picQuestions.list.map((q, qi) => {
           const sol = sols.get(q.num);
           const tsol = (textSols as any)[q.num] as { text: string; key: string } | undefined;
           const solKey = sol?.key || tsol?.key || "";
-          const fromKey = answersFromKey[q.num] || "";
+          const fromKey = keyOf(qi);
           return {
             num: q.num,
+            section: q.section,
             content: q.content,
             // options printed inside the question picture: the student picks
             // the printed number
@@ -184,14 +231,15 @@ export default function BulkImportQuestionsPage() {
       return;
     }
     const blocks = splitQuestionBlocks(questionsText);
-    const answers = answersFromKey;
+    const keyOfBlock = answerLookup(answerKeyText, blocks);
     const sols = solutionsText.trim() ? parseSolutions(solutionsText) : {};
-    const parsed: ParsedRow[] = blocks.map((b) => {
+    const parsed: ParsedRow[] = blocks.map((b, bi) => {
       const split = splitOptions(b.text);
       const sol = sols[b.num];
-      const fromKey = answers[b.num] || "";
+      const fromKey = keyOfBlock(bi);
       return {
         num: b.num,
+        section: b.section,
         content: split?.question || b.text,
         options: split?.options || ["", "", "", ""],
         // Key file first; the answer printed with the solution fills gaps.
@@ -227,10 +275,17 @@ export default function BulkImportQuestionsPage() {
     const errors: string[] = [];
     for (const r of rows) {
       const correctIdx = LETTERS.indexOf(r.correctLetter.toLowerCase());
+      const info = sectionInfo(r.section);
+      // saved with the question: subject + a section tag, so the bank can be
+      // filtered and tests built section by section
+      const sectionFields = info
+        ? { subject: info.subject || undefined, tags: [info.section && info.label].filter(Boolean) as string[] }
+        : {};
+      const tag = rowLabel(r);
       if (r.layout === "numerical") {
         const v = (r.numericAnswer || "").trim();
         if (!/^-?\d+(\.\d+)?$/.test(v)) {
-          errors.push(`Q${r.num}: numerical-answer question with no numeric answer — skipped`);
+          errors.push(`${tag}: numerical-answer question with no numeric answer — skipped`);
           continue;
         }
         try {
@@ -245,26 +300,27 @@ export default function BulkImportQuestionsPage() {
               solution: r.solution.trim() || undefined,
               difficulty,
               boardIds: boardIds.length ? boardIds : undefined,
+              ...sectionFields,
             }),
           });
           const d = await res.json();
-          if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
+          if (!res.ok || d.error) errors.push(`${tag}: ${d.error || "failed"}`);
           else done++;
         } catch {
-          errors.push(`Q${r.num}: network error`);
+          errors.push(`${tag}: network error`);
         }
         continue;
       }
       if (!r.content.trim()) {
-        errors.push(`Q${r.num}: empty question text — skipped`);
+        errors.push(`${tag}: empty question text — skipped`);
         continue;
       }
       if (r.options.some((o) => !o.trim())) {
-        errors.push(`Q${r.num}: an option is empty — skipped`);
+        errors.push(`${tag}: an option is empty — skipped`);
         continue;
       }
       if (correctIdx === -1) {
-        errors.push(`Q${r.num}: no correct answer selected — skipped`);
+        errors.push(`${tag}: no correct answer selected — skipped`);
         continue;
       }
       try {
@@ -280,13 +336,14 @@ export default function BulkImportQuestionsPage() {
             solution: r.solution.trim() || undefined,
             difficulty,
             boardIds: boardIds.length ? boardIds : undefined,
+            ...sectionFields,
           }),
         });
         const d = await res.json();
-        if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
+        if (!res.ok || d.error) errors.push(`${tag}: ${d.error || "failed"}`);
         else done++;
       } catch {
-        errors.push(`Q${r.num}: network error`);
+        errors.push(`${tag}: network error`);
       }
     }
     setResult({ done, failed: rows.length - done, errors });
@@ -511,9 +568,24 @@ export default function BulkImportQuestionsPage() {
             </button>
           </div>
 
+          {rows.some((r) => r.section) && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              {Array.from(new Set(rows.map((r) => r.section || ""))).map((sec) => (
+                <span key={sec} className="rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-700 ring-1 ring-indigo-200">
+                  {sectionInfo(sec)?.label || "No section"} · {rows.filter((r) => (r.section || "") === sec).length} questions
+                </span>
+              ))}
+            </div>
+          )}
+
           {rows.map((r, i) => (
+            <Fragment key={i}>
+            {r.section && (i === 0 || rows[i - 1].section !== r.section) && (
+              <h2 className="border-b-2 border-indigo-200 pb-2 pt-6 text-center text-lg font-semibold tracking-wide text-indigo-800">
+                {sectionInfo(r.section)?.label}
+              </h2>
+            )}
             <div
-              key={i}
               className={`rounded-xl bg-white p-5 ring-1 ${r.parseOk ? "ring-black/5" : "ring-2 ring-amber-300"}`}
             >
               <div className="flex items-center justify-between">
@@ -540,21 +612,35 @@ export default function BulkImportQuestionsPage() {
                 </div>
               </div>
 
-              <textarea
-                value={r.content}
-                onChange={(e) => updateRow(i, { content: e.target.value })}
-                onPaste={(e) => pastePicture(e, r.content, (v) => updateRow(i, { content: v }), setExtractError)}
-                rows={2}
-                className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
+              {PICTURE_ONLY.test(r.content) && !editing[`${i}:q`] ? (
+                <div className="mt-2 rounded-md border border-slate-200 bg-white p-2">
+                  <MathText>{r.content}</MathText>
+                  <button
+                    onClick={() => setEditing((e) => ({ ...e, [`${i}:q`]: true }))}
+                    className="mt-1 text-xs text-slate-400 hover:text-blue-600"
+                  >
+                    Edit as text
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <textarea
+                    value={r.content}
+                    onChange={(e) => updateRow(i, { content: e.target.value })}
+                    onPaste={(e) => pastePicture(e, r.content, (v) => updateRow(i, { content: v }), setExtractError)}
+                    rows={2}
+                    className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  {(r.content.includes("$") || r.content.includes("![")) && (
+                    <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
+                      <MathText>{r.content}</MathText>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="mt-1">
                 <PictureButton fieldRef={{ current: null }} value={r.content} onChange={(v) => updateRow(i, { content: v })} />
               </div>
-              {(r.content.includes("$") || r.content.includes("![")) && (
-                <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
-                  <MathText>{r.content}</MathText>
-                </div>
-              )}
 
               {r.layout === "numerical" && (
                 <div className="mt-3 flex items-center gap-2 text-sm">
@@ -583,16 +669,30 @@ export default function BulkImportQuestionsPage() {
                     />
                     <span className="w-5 text-xs font-medium text-slate-400">{LETTERS[oi]})</span>
                     <div className="flex-1">
-                      <input
-                        value={opt}
-                        onChange={(e) => updateOption(i, oi, e.target.value)}
-                        onPaste={(e) => pastePicture(e, opt, (v) => updateOption(i, oi, v), setExtractError)}
-                        className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                      {(opt.includes("$") || opt.includes("![")) && (
-                        <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
+                      {PICTURE_ONLY.test(opt) && !editing[`${i}:${oi}`] ? (
+                        <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2 py-1">
                           <MathText>{opt}</MathText>
+                          <button
+                            onClick={() => setEditing((e) => ({ ...e, [`${i}:${oi}`]: true }))}
+                            className="shrink-0 text-xs text-slate-400 hover:text-blue-600"
+                          >
+                            Edit
+                          </button>
                         </div>
+                      ) : (
+                        <>
+                          <input
+                            value={opt}
+                            onChange={(e) => updateOption(i, oi, e.target.value)}
+                            onPaste={(e) => pastePicture(e, opt, (v) => updateOption(i, oi, v), setExtractError)}
+                            className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                          {(opt.includes("$") || opt.includes("![")) && (
+                            <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
+                              <MathText>{opt}</MathText>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                     <PictureButton compact fieldRef={{ current: null }} value={opt} onChange={(v) => updateOption(i, oi, v)} />
@@ -627,6 +727,7 @@ export default function BulkImportQuestionsPage() {
                 </p>
               )}
             </div>
+            </Fragment>
           ))}
 
           <div className="flex items-center gap-3">

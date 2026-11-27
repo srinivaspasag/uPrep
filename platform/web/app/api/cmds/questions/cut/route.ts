@@ -67,6 +67,7 @@ export async function POST(req: NextRequest) {
         options,
         layout: q.options ? "options" : numerical ? "numerical" : "whole",
         note: q.note || "",
+        section: q.section || undefined,
       });
     }
     return NextResponse.json({ kind, pages: res.pages, ms: Date.now() - t0, missing: res.missing, warnings: res.warnings, questions });
