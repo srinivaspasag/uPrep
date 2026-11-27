@@ -138,7 +138,7 @@ export default function ProgramDetailPage() {
         </aside>
 
         {/* Main */}
-        <main className="flex-1 px-8 py-6">
+        <main className="min-w-0 flex-1 px-8 py-6">
           {tab === "content" && (
             // Program-scoped centers, not org-wide: otherwise the center picker
             // defaults to the org's first center (e.g. "Online") even when this
@@ -784,11 +784,31 @@ type ProgramTest = {
   id: string;
   name: string;
   date: number;
+  totalMarks: number;
   attempts: number;
   students: number;
   avgPercent: number;
   topperName: string | null;
   topperPercent: number | null;
+  highPercent: number;
+  subjects: Record<string, { avg: number; high: number }>;
+  topics: { subject: string; topics: string[] }[];
+  groups: string[];
+};
+type ProgramFilters = {
+  centers: { id: string; name: string }[];
+  sections: { id: string; name: string; centerId: string | null; centerName: string | null }[];
+};
+type ProgramStudentCell = { testId: string; score: number; percent: number; rank: number; totalStudents: number } | null;
+type ProgramStudent = {
+  userId: string;
+  name: string;
+  memberId: string;
+  scores: ProgramStudentCell[];
+  testsTaken: number;
+  totalScore: number;
+  avgPercent: number | null;
+  rank: number | null;
 };
 
 // Legacy's program-level Analytics screen (Institute.java:1070 testAnalytics)
@@ -798,124 +818,391 @@ type ProgramTest = {
 // everywhere else), since there's no direct test<->program link.
 function ProgramAnalyticsTab({ programId }: { programId: string }) {
   const [tests, setTests] = useState<ProgramTest[]>([]);
+  const [students, setStudents] = useState<ProgramStudent[]>([]);
   const [studentCount, setStudentCount] = useState(0);
+  const [filters, setFilters] = useState<ProgramFilters>({ centers: [], sections: [] });
+  const [group, setGroup] = useState(""); // "" | "c:<centerId>" | "s:<sectionId>"
   const [loading, setLoading] = useState(true);
+  const [studentQuery, setStudentQuery] = useState("");
+  const [showMarks, setShowMarks] = useState(false);
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/cmds/programs/${programId}/analytics`)
+    const q = group.startsWith("c:") ? `?centerId=${group.slice(2)}` : group.startsWith("s:") ? `?sectionId=${group.slice(2)}` : "";
+    fetch(`/api/cmds/programs/${programId}/analytics${q}`)
       .then((r) => r.json())
       .then((d) => {
         setTests(d.tests || []);
+        setStudents(d.students || []);
         setStudentCount(d.studentCount || 0);
+        if (d.filters) setFilters(d.filters);
       })
       .finally(() => setLoading(false));
-  }, [programId]);
+  }, [programId, group]);
+
+  const groupPicker = (filters.centers.length > 0 || filters.sections.length > 1) && (
+    <select value={group} onChange={(e) => setGroup(e.target.value)} className="rounded border border-slate-300 px-2 py-1 text-sm">
+      <option value="">All centers & sections</option>
+      {filters.centers.map((c) => (
+        <optgroup key={c.id} label={c.name}>
+          <option value={`c:${c.id}`}>{c.name} (whole center)</option>
+          {filters.sections
+            .filter((s) => s.centerId === c.id)
+            .map((s) => (
+              <option key={s.id} value={`s:${s.id}`}>
+                {s.name}
+              </option>
+            ))}
+        </optgroup>
+      ))}
+      {filters.sections
+        .filter((s) => !s.centerId || !filters.centers.some((c) => c.id === s.centerId))
+        .map((s) => (
+          <option key={s.id} value={`s:${s.id}`}>
+            {s.name}
+          </option>
+        ))}
+    </select>
+  );
 
   if (loading) return <div className="py-16 text-center text-sm text-slate-400">Loading analytics…</div>;
 
   if (tests.length === 0) {
     return (
-      <EmptyPanel
-        title="Analytics"
-        text={
-          studentCount === 0
-            ? "No students enrolled in this program yet."
-            : "No completed test attempts from this program's students yet."
-        }
-      />
+      <div>
+        {groupPicker && <div className="mb-3">{groupPicker}</div>}
+        <EmptyPanel
+          title="Analytics"
+          text={
+            studentCount === 0
+              ? "No students enrolled in this program yet."
+              : "No completed test attempts from this program's students yet."
+          }
+        />
+      </div>
     );
   }
 
-  const maxPercent = Math.max(100, ...tests.map((t) => t.avgPercent));
-  const chartHeight = 160;
-  const barWidth = Math.max(24, Math.min(56, Math.floor(640 / tests.length) - 8));
-
   return (
     <div>
-      <h2 className="text-sm font-semibold text-slate-600">Analytics</h2>
-      <p className="mt-1 text-xs text-slate-400">
-        {tests.length} test{tests.length === 1 ? "" : "s"} attempted by {studentCount} enrolled student
-        {studentCount === 1 ? "" : "s"}.
-      </p>
-
-      {/* Tests-over-time graph — average score % per test, in date order. */}
-      <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 p-4">
-        <svg width={Math.max(640, tests.length * (barWidth + 8))} height={chartHeight + 40}>
-          {tests.map((t, i) => {
-            const h = (t.avgPercent / maxPercent) * chartHeight;
-            const x = i * (barWidth + 8);
-            return (
-              <g key={t.id}>
-                <title>
-                  {t.name} — {t.avgPercent}% avg, {new Date(t.date).toLocaleDateString()}
-                </title>
-                <rect
-                  x={x}
-                  y={chartHeight - h}
-                  width={barWidth}
-                  height={h}
-                  rx={3}
-                  className="fill-indigo-400 hover:fill-indigo-500"
-                />
-                <text x={x + barWidth / 2} y={chartHeight - h - 6} textAnchor="middle" className="fill-slate-600 text-[11px]">
-                  {t.avgPercent}%
-                </text>
-                <text
-                  x={x + barWidth / 2}
-                  y={chartHeight + 16}
-                  textAnchor="middle"
-                  className="fill-slate-400 text-[10px]"
-                >
-                  {new Date(t.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-600">Analytics</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            {tests.length} test{tests.length === 1 ? "" : "s"} attempted by {studentCount} enrolled student
+            {studentCount === 1 ? "" : "s"}.
+          </p>
+        </div>
+        {groupPicker}
       </div>
 
-      {/* Every test with its topper. */}
-      <div className="mt-6 overflow-hidden rounded border border-slate-200">
-        <table className="w-full text-sm">
+      <AverageScoreGraph tests={tests} />
+
+      {/* Every test: date, who took it, subjects with their topics, topper. */}
+      <div className="mt-6 overflow-x-auto rounded border border-slate-200">
+        <table className="w-full min-w-[860px] text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <th className="px-4 py-2 font-medium">Test</th>
               <th className="px-4 py-2 font-medium">Date</th>
-              <th className="px-4 py-2 font-medium">Attempts</th>
+              <th className="px-4 py-2 font-medium">Center – Section</th>
+              <th className="px-4 py-2 font-medium">Subjects &amp; topics</th>
               <th className="px-4 py-2 font-medium">Avg %</th>
               <th className="px-4 py-2 font-medium">Topper</th>
-              <th className="px-4 py-2 font-medium" />
             </tr>
           </thead>
           <tbody>
             {[...tests].reverse().map((t) => (
-              <tr key={t.id} className="border-b border-slate-100">
-                <td className="px-4 py-2 font-medium text-slate-700">{t.name}</td>
-                <td className="px-4 py-2 text-slate-400">{new Date(t.date).toLocaleDateString()}</td>
-                <td className="px-4 py-2 text-slate-500">
-                  {t.attempts} ({t.students} student{t.students === 1 ? "" : "s"})
+              <tr key={t.id} className="border-b border-slate-100 align-top">
+                <td className="px-4 py-2.5">
+                  <Link href={`/cmds/tests/analytics?testId=${t.id}`} className="font-medium text-blue-600 hover:underline">
+                    {t.name}
+                  </Link>
+                  <div className="text-xs text-slate-400">
+                    {t.attempts} attempt{t.attempts === 1 ? "" : "s"} · {t.students} student{t.students === 1 ? "" : "s"}
+                  </div>
                 </td>
-                <td className="px-4 py-2 text-slate-700">{t.avgPercent}%</td>
-                <td className="px-4 py-2 text-slate-600">
+                <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">{new Date(t.date).toLocaleDateString()}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-600">{t.groups.length ? t.groups.join(", ") : "—"}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-600">
+                  {(t.topics || []).map((g) => (
+                    <div key={g.subject} className="mb-1">
+                      <span className="font-medium text-slate-700">{g.subject}</span>
+                      {g.topics.length > 0 ? <span className="text-slate-500">: {g.topics.join(", ")}</span> : null}
+                    </div>
+                  ))}
+                </td>
+                <td className="px-4 py-2.5 text-slate-700">{t.avgPercent}%</td>
+                <td className="px-4 py-2.5 text-slate-600">
                   {t.topperName ? (
                     <>
-                      {t.topperName} <span className="text-slate-400">({t.topperPercent}%)</span>
+                      {t.topperName}
+                      <div className="text-xs text-slate-400">{t.topperPercent}%</div>
                     </>
                   ) : (
                     "—"
                   )}
                 </td>
-                <td className="px-4 py-2">
-                  <Link
-                    href={`/cmds/tests/analytics?testId=${t.id}`}
-                    className="text-xs font-medium text-blue-600 hover:underline"
-                  >
-                    Open →
-                  </Link>
-                </td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Every enrolled student's score on every test. */}
+      <ProgramStudentScores
+        tests={tests}
+        students={students}
+        query={studentQuery}
+        setQuery={setStudentQuery}
+        showMarks={showMarks}
+        setShowMarks={setShowMarks}
+      />
+    </div>
+  );
+}
+
+// "Average Test Score" graph: class average % per test (area), optional
+// highest %, filtered by subject. Hover a point for the test's details.
+function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
+  const [subject, setSubject] = useState("all");
+  const [showHigh, setShowHigh] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+  const subjects = Array.from(new Set(tests.flatMap((t) => Object.keys(t.subjects || {}))));
+  const pts = tests
+    .map((t, i) => {
+      const f = subject === "all" ? { avg: t.avgPercent, high: t.highPercent } : t.subjects?.[subject];
+      return f ? { i, t, avg: f.avg, high: f.high } : null;
+    })
+    .filter((p): p is { i: number; t: ProgramTest; avg: number; high: number } => !!p);
+  const W = 720, H = 240, L = 40, R = 16, T = 14, B = 34;
+  const n = pts.length;
+  const x = (k: number) => (n > 1 ? L + (k * (W - L - R)) / (n - 1) : L + (W - L - R) / 2);
+  const y = (v: number) => T + (1 - Math.max(0, Math.min(100, v)) / 100) * (H - T - B);
+  const line = (key: "avg" | "high") => pts.map((p, k) => `${k ? "L" : "M"} ${x(k).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(" ");
+  const area = n ? `${line("avg")} L ${x(n - 1).toFixed(1)} ${y(0)} L ${x(0).toFixed(1)} ${y(0)} Z` : "";
+
+  return (
+    <div className="mt-4 rounded-lg border border-slate-200 p-4">
+      <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600">
+        <h3 className="font-semibold text-slate-700">Average Test Score</h3>
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={showHigh} onChange={(e) => setShowHigh(e.target.checked)} />
+          Show highest
+        </label>
+        <label className="flex items-center gap-1.5">
+          Subject
+          <select value={subject} onChange={(e) => setSubject(e.target.value)} className="rounded border border-slate-300 px-2 py-1 text-sm">
+            <option value="all">All subjects</option>
+            {subjects.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="ml-auto flex items-center gap-3 text-xs text-slate-400">
+          <span className="flex items-center gap-1"><span className="h-2 w-4 rounded bg-indigo-400" />Average</span>
+          {showHigh && <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-emerald-600" />Highest</span>}
+        </span>
+      </div>
+      {n === 0 ? (
+        <p className="py-10 text-center text-sm text-slate-400">No tests with this subject.</p>
+      ) : (
+        <div className="relative mt-2 grid gap-4 lg:grid-cols-[1fr_260px]">
+          <div className="relative">
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
+              <defs>
+                <linearGradient id="progAvgFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#818cf8" stopOpacity="0.45" />
+                  <stop offset="100%" stopColor="#818cf8" stopOpacity="0.05" />
+                </linearGradient>
+              </defs>
+              {[0, 20, 40, 60, 80, 100].map((v) => (
+                <g key={v}>
+                  <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#eef2f7" />
+                  <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill="#94a3b8">{v}</text>
+                </g>
+              ))}
+              <text x={12} y={(H - B) / 2} fontSize="10" fill="#94a3b8" textAnchor="middle" transform={`rotate(-90 12 ${(H - B) / 2})`}>% marks</text>
+              <path d={area} fill="url(#progAvgFill)" />
+              <path d={line("avg")} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinejoin="round" />
+              {showHigh && <path d={line("high")} fill="none" stroke="#059669" strokeWidth="2" strokeDasharray="5 4" />}
+              {pts.map((p, k) => (
+                <g key={p.t.id} onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}>
+                  <rect x={x(k) - 14} y={T} width={28} height={H - T - B} fill="transparent" />
+                  <circle cx={x(k)} cy={y(p.avg)} r={hover === k ? 6 : 4.5} fill="#fff" stroke="#6366f1" strokeWidth="2.5" />
+                  {showHigh && <circle cx={x(k)} cy={y(p.high)} r={3} fill="#059669" />}
+                  <text x={x(k)} y={H - B + 16} textAnchor="middle" fontSize="10" fill="#94a3b8">Test {p.i + 1}</text>
+                </g>
+              ))}
+            </svg>
+            {hover !== null && pts[hover] && (
+              <div
+                className="pointer-events-none absolute z-10 rounded bg-slate-800 px-3 py-2 text-center text-xs text-white shadow-lg"
+                style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(pts[hover].avg) / H) * 100}%`, transform: "translate(-50%, -115%)" }}
+              >
+                <div className="font-medium text-indigo-200">{pts[hover].t.name}</div>
+                <div className="mt-0.5 text-sm font-semibold">Average {pts[hover].avg}%</div>
+                <div className="text-[11px] text-slate-300">
+                  Highest {pts[hover].high}% · {pts[hover].t.students} student{pts[hover].t.students === 1 ? "" : "s"}
+                </div>
+              </div>
+            )}
+          </div>
+          <ol className="space-y-1 text-xs text-slate-600">
+            {pts.map((p) => (
+              <li key={p.t.id} className="flex gap-2">
+                <span className="w-12 shrink-0 text-slate-400">Test {p.i + 1}</span>
+                <Link href={`/cmds/tests/analytics?testId=${p.t.id}`} className="truncate hover:text-blue-600 hover:underline">
+                  {p.t.name}
+                </Link>
+                <span className="ml-auto shrink-0 font-medium">{p.avg}%</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProgramStudentScores({
+  tests,
+  students,
+  query,
+  setQuery,
+  showMarks,
+  setShowMarks,
+}: {
+  tests: ProgramTest[];
+  students: ProgramStudent[];
+  query: string;
+  setQuery: (v: string) => void;
+  showMarks: boolean;
+  setShowMarks: (v: boolean) => void;
+}) {
+  const q = query.trim().toLowerCase();
+  const rows = students.filter((s) => !q || s.name.toLowerCase().includes(q) || s.memberId.toLowerCase().includes(q));
+  const cellText = (c: ProgramStudentCell, t: ProgramTest) =>
+    !c ? "" : showMarks ? `${c.score}/${t.totalMarks}` : `${c.percent}%`;
+
+  function downloadCsv() {
+    const esc = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["Rank", "Student", "ID", ...tests.map((t) => `${t.name} (/${t.totalMarks})`), "Tests taken", "Avg %"];
+    const lines = [head.map(esc).join(",")];
+    for (const s of rows)
+      lines.push(
+        [s.rank ?? "", s.name, s.memberId, ...s.scores.map((c) => (c ? c.score : "Absent")), s.testsTaken, s.avgPercent ?? ""]
+          .map(esc)
+          .join(",")
+      );
+    const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "student-wise-scores.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  return (
+    <div className="mt-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-600">Student-wise scores</h3>
+          <p className="mt-0.5 text-xs text-slate-400">
+            Best attempt per test. Click a student for their full analytics; click a score for that test.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search student…"
+            className="w-44 rounded border border-slate-300 px-2 py-1 text-sm outline-none focus:border-slate-500"
+          />
+          <button
+            onClick={() => setShowMarks(!showMarks)}
+            className="rounded border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+          >
+            Show {showMarks ? "%" : "marks"}
+          </button>
+          <button
+            onClick={downloadCsv}
+            className="rounded border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+          >
+            Download CSV
+          </button>
+        </div>
+      </div>
+      <div className="mt-3 overflow-x-auto rounded border border-slate-200">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="px-3 py-2 font-medium">Rank</th>
+              <th className="sticky left-0 bg-slate-50 px-3 py-2 font-medium">Student</th>
+              {tests.map((t) => (
+                <th key={t.id} className="max-w-[140px] px-3 py-2 text-right font-medium normal-case" title={t.name}>
+                  <div className="truncate">{t.name}</div>
+                  <div className="text-[10px] font-normal text-slate-400">
+                    {new Date(t.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · /{t.totalMarks}
+                  </div>
+                </th>
+              ))}
+              <th className="px-3 py-2 text-right font-medium">Taken</th>
+              <th className="px-3 py-2 text-right font-medium">Avg %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={4 + tests.length} className="px-4 py-8 text-center text-slate-400">
+                  No matching students.
+                </td>
+              </tr>
+            ) : (
+              rows.map((s) => (
+                <tr key={s.userId} className="border-b border-slate-100 hover:bg-slate-50">
+                  <td className="px-3 py-2 text-slate-400">{s.rank ?? "—"}</td>
+                  <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-2">
+                    <Link
+                      href={`/cmds/students/analytics?userId=${s.userId}`}
+                      className="font-medium text-blue-600 hover:underline"
+                    >
+                      {s.name}
+                    </Link>
+                    {s.memberId && <span className="ml-1 text-xs text-slate-400">({s.memberId})</span>}
+                  </td>
+                  {s.scores.map((c, i) => (
+                    <td key={tests[i].id} className="px-3 py-2 text-right">
+                      {c ? (
+                        <Link
+                          href={`/cmds/tests/analytics?testId=${tests[i].id}`}
+                          title={`Rank ${c.rank} of ${c.totalStudents} in the institute`}
+                          className={
+                            c.percent >= 75
+                              ? "text-emerald-700"
+                              : c.percent >= 40
+                              ? "text-slate-700"
+                              : "text-red-600"
+                          }
+                        >
+                          {cellText(c, tests[i])}
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-slate-300">Absent</span>
+                      )}
+                    </td>
+                  ))}
+                  <td className="px-3 py-2 text-right text-slate-500">
+                    {s.testsTaken}/{tests.length}
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold text-slate-700">
+                    {s.avgPercent === null ? "—" : `${s.avgPercent}%`}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

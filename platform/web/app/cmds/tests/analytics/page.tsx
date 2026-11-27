@@ -301,7 +301,7 @@ export default function TestAnalyticsPage() {
           </aside>
 
           {/* Detail */}
-          <main className="flex-1">
+          <main className="min-w-0 flex-1">
             {!selected ? (
               <div className="rounded border border-dashed border-slate-200 py-20 text-center text-sm text-slate-400">
                 Pick a test on the left to see its analytics.
@@ -345,7 +345,58 @@ export default function TestAnalyticsPage() {
                 </div>
 
                 {tab === "details" && (
-                  <div className="mt-5 space-y-6">
+                  <div className="mt-5 grid gap-6 lg:grid-cols-[240px_1fr]">
+                    {/* Test summary + Leader Board (top 10), like the legacy
+                        Test Details side panel. */}
+                    <aside className="space-y-4">
+                      <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
+                        <div className="flex justify-between py-0.5">
+                          <span>Average score</span>
+                          <b className="text-slate-800">{detail.overall.avgScore}</b>
+                        </div>
+                        <div className="flex justify-between py-0.5">
+                          <span>Average time</span>
+                          <b className="text-slate-800">{fmtTime(detail.overall.avgTimeSec)}</b>
+                        </div>
+                        <div className="flex justify-between py-0.5">
+                          <span>Attempts</span>
+                          <b className="text-slate-800">{detail.overall.attempts}</b>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 p-4">
+                        <div className="flex items-baseline justify-between">
+                          <h3 className="text-sm font-semibold text-slate-700">Leader Board</h3>
+                          {detail.resultSheet.length > 10 && (
+                            <button onClick={() => setTab("results")} className="text-xs text-blue-600 hover:underline">
+                              View all
+                            </button>
+                          )}
+                        </div>
+                        {detail.resultSheet.length === 0 ? (
+                          <p className="mt-2 text-xs text-slate-400">No finished attempts yet.</p>
+                        ) : (
+                          <ol className="mt-2 space-y-2.5">
+                            {detail.resultSheet.slice(0, 10).map((r) => (
+                              <li key={r.userId} className="flex gap-3 text-sm">
+                                <span className="w-5 shrink-0 text-right font-semibold text-slate-500">{r.rank}.</span>
+                                <div className="min-w-0">
+                                  <a
+                                    href={`/cmds/tests/${selected}/report?userId=${encodeURIComponent(r.userId)}`}
+                                    className="block truncate text-slate-700 hover:text-blue-600 hover:underline"
+                                  >
+                                    {r.name}
+                                  </a>
+                                  <div className="text-xs text-slate-400">
+                                    {r.score} marks{r.timeSec ? ` · ${fmtTime(r.timeSec)}` : ""}
+                                  </div>
+                                </div>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </div>
+                    </aside>
+                    <div className="min-w-0 space-y-6">
                     <div className="grid grid-cols-3 gap-4">
                       <Stat label="Total marks" value={detail.test.totalMarks} />
                       <Stat label="Time alloted" value={`${detail.test.durationMin} min`} />
@@ -384,6 +435,7 @@ export default function TestAnalyticsPage() {
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
                 )}
 
@@ -436,6 +488,14 @@ export default function TestAnalyticsPage() {
                               </li>
                             ))}
                           </ol>
+                        )}
+                        {detail.resultSheet.length > 0 && (
+                          <button
+                            onClick={() => setTab("results")}
+                            className="mt-3 text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            See every student's score ({detail.resultSheet.length}) →
+                          </button>
                         )}
                       </div>
 
@@ -713,11 +773,18 @@ export default function TestAnalyticsPage() {
                                     <tr key={r.userId} className="border-b border-slate-100 hover:bg-slate-50">
                                       <td className="px-4 py-2 text-slate-400">{r.rank}</td>
                                       <td className="px-4 py-2 font-medium">
-                                        <button
-                                          onClick={() => openStudent(r.userId)}
+                                        <a
+                                          href={`/cmds/tests/${selected}/report?userId=${encodeURIComponent(r.userId)}`}
+                                          title="Open this student's full report on this test"
                                           className="text-blue-600 hover:underline print:pointer-events-none print:text-slate-700"
                                         >
                                           {r.name}
+                                        </a>
+                                        <button
+                                          onClick={() => openStudent(r.userId)}
+                                          className="ml-1.5 text-[11px] text-slate-400 hover:text-blue-600 print:hidden"
+                                        >
+                                          Quick view
                                         </button>
                                         {r.memberId && <span className="ml-1 text-xs text-slate-400">({r.memberId})</span>}
                                       </td>
@@ -789,11 +856,18 @@ export default function TestAnalyticsPage() {
                                       {r.rank} <span className="text-slate-300">/ {r.totalStudents}</span>
                                     </td>
                                     <td className="px-4 py-2 font-medium">
-                                      <button
-                                        onClick={() => openStudent(r.userId)}
+                                      <a
+                                        href={`/cmds/tests/${selected}/report?userId=${encodeURIComponent(r.userId)}`}
+                                        title="Open this student's full report on this test"
                                         className="text-blue-600 hover:underline print:pointer-events-none print:text-slate-700"
                                       >
                                         {r.name}
+                                      </a>
+                                      <button
+                                        onClick={() => openStudent(r.userId)}
+                                        className="ml-1.5 text-[11px] text-slate-400 hover:text-blue-600 print:hidden"
+                                      >
+                                        Quick view
                                       </button>
                                     </td>
                                     <td className="px-4 py-2 text-slate-500">{r.memberId || "—"}</td>
@@ -933,6 +1007,7 @@ export default function TestAnalyticsPage() {
       {solutionFor && <SolutionModal question={solutionFor} onClose={() => setSolutionFor(null)} />}
       {studentOpen && (
         <StudentDetailModal
+          testId={selected || ""}
           loading={studentLoading}
           student={studentDetail}
           totalMarks={detail?.test.totalMarks || 0}
@@ -949,11 +1024,13 @@ export default function TestAnalyticsPage() {
 // shared platform-wide via CMDS to multiple institutes, which doesn't apply
 // to institute-authored tests. See app/api/cmds/tests/analytics/route.ts.
 function StudentDetailModal({
+  testId,
   loading,
   student,
   totalMarks,
   onClose,
 }: {
+  testId: string;
   loading: boolean;
   student: StudentDetail | null;
   totalMarks: number;
@@ -999,6 +1076,20 @@ function StudentDetailModal({
               </div>
             </div>
             <p className="mt-1 text-center text-[11px] text-slate-400">Rank within this institute's test-takers.</p>
+            <div className="mt-2 flex justify-center gap-4">
+              <a
+                href={`/cmds/tests/${testId}/report?userId=${encodeURIComponent(student.userId)}`}
+                className="text-xs font-medium text-blue-600 hover:underline"
+              >
+                Full report on this test →
+              </a>
+              <a
+                href={`/cmds/students/analytics?userId=${encodeURIComponent(student.userId)}`}
+                className="text-xs font-medium text-blue-600 hover:underline"
+              >
+                All tests →
+              </a>
+            </div>
 
             <div className="mt-4 grid grid-cols-3 gap-3 text-center text-xs">
               <div>

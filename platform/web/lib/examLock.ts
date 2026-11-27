@@ -6,12 +6,16 @@ import { getDb } from "./mongo";
 // progress — otherwise "Pause & exit", ask Aira, resume answers the paper.
 //
 // A test is "in progress" when the test page has saved progress for it
-// (testprogress — written every 15 s while attempting and on Pause & exit,
-// deleted on submit), it still has time left, and the student has no
-// finished attempt for it. Progress untouched for more than a day is treated
-// as abandoned, so a test left unfinished can't lock Aira forever.
-
-const STALE_MS = 24 * 60 * 60 * 1000;
+// (testprogress — written on start, after every answer, every 15 s and on
+// Pause & exit; removed only once the attempt is submitted, or by an admin's
+// End/Reset in Test Analytics) and the student has no finished attempt for it.
+//
+// There is deliberately no time-based expiry and no "time ran out" escape:
+// a paused attempt can be resumed at any later date, so any expiry here
+// would let "pause, wait, ask Aira, resume" through. The way out is to
+// submit the test (the lock screen links to it); a test whose time has run
+// out is submitted automatically when it is opened. Progress for a test that
+// no longer exists is ignored, so it can't lock Aira for good.
 
 export type ActiveExam = { testId: string; testName: string };
 
@@ -20,23 +24,25 @@ export async function activeExam(userId: string): Promise<ActiveExam | null> {
   const db = await getDb();
   const open: any[] = await db
     .collection("testprogress")
-    .find({ userId, updatedAt: { $gt: Date.now() - STALE_MS } })
+    .find({ userId })
     .sort({ updatedAt: -1 })
-    .limit(5)
+    .limit(20)
     .toArray();
   for (const p of open) {
-    if (typeof p.remaining === "number" && p.remaining <= 0) continue;
     const testId = String(p.testId);
     const finished = await db
       .collection("userentityattempts")
       .findOne({ userId, "entity.id": testId, finished: true }, { projection: { _id: 1 } });
     if (finished) continue;
-    let testName = "your test";
+    let t: any = null;
     if (ObjectId.isValid(testId)) {
-      const t: any = await db.collection("tests").findOne({ _id: new ObjectId(testId) }, { projection: { name: 1 } });
-      if (t?.name) testName = t.name;
+      for (const coll of ["tests", "cmdstests"]) {
+        t = await db.collection(coll).findOne({ _id: new ObjectId(testId) }, { projection: { name: 1 } });
+        if (t) break;
+      }
     }
-    return { testId, testName };
+    if (!t) continue;
+    return { testId, testName: t.name || "your test" };
   }
   return null;
 }
