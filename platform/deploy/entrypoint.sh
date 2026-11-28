@@ -21,7 +21,12 @@ start_svc() {
   rm -f RUNNING_PID target/universal/stage/RUNNING_PID 2>/dev/null
   local log="/var/log/uprep-$(echo "$rel" | tr '/' '-').log"
   echo ">>> starting $rel on :$port  (log: $log)"
-  nohup sbt -Dconfig.resource=local.conf -Dhttp.port="$port" "start $port" > "$log" 2>&1 &
+  # `start` keeps the sbt console alive, reading stdin for Ctrl+D, and the
+  # service's logs flow through it. With stdin = /dev/null it re-reads EOF in
+  # a tight loop: each of the 4 consoles burned ~half a core 24/7 (the whole
+  # server's CPU). A stdin that stays open and never sends anything makes it
+  # sleep instead.
+  nohup sbt -Dconfig.resource=local.conf -Dhttp.port="$port" "start $port" < <(tail -f /dev/null) > "$log" 2>&1 &
   sleep 8
 }
 
