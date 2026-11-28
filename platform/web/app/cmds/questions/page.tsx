@@ -68,6 +68,10 @@ export default function QuestionBankPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // published flag of every question seen on any page, so ticks survive
+  // paging (a test used to be capped at the 50 questions of one page)
+  const [pubById, setPubById] = useState<Map<string, boolean>>(new Map());
+  const [selectingAll, setSelectingAll] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [notice, setNotice] = useState("");
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -164,11 +168,15 @@ export default function QuestionBankPage() {
       const d = await r.json();
       if (d.error) setError(d.error);
       setQuestions(d.questions || []);
+      setPubById((prev) => {
+        const n = new Map(prev);
+        for (const q of d.questions || []) n.set(q.id, !!q.published);
+        return n;
+      });
       setTests(d.tests || []);
       setModules(d.modules || []);
       const countData = await countRes.json().catch(() => null);
       setTotalQuestionCount(typeof countData?.count === "number" ? countData.count : (d.questions || []).length);
-      setSelected(new Set());
     } catch {
       setError("Failed to load CMDS resources");
     } finally {
@@ -227,10 +235,34 @@ export default function QuestionBankPage() {
   // against the published `questions` collection, not drafts. A selection
   // may still contain drafts (the row checkbox no longer locks those out),
   // so this is what "Create Test" actually sends.
+  // ids, in the order the questions were added (ObjectIds sort by creation)
+  // — an imported paper keeps Q1, Q2, … instead of the bank's newest-first
   const selectedPublished = useMemo(
-    () => questions.filter((q) => selected.has(q.id) && q.published),
-    [questions, selected]
+    () => Array.from(selected).filter((id) => pubById.get(id)).sort(),
+    [pubById, selected]
   );
+
+  // Tick every published question in the current filter, across all pages.
+  async function selectAllPublished() {
+    setSelectingAll(true);
+    try {
+      const boardQs = filterBoardIds && filterBoardIds.length ? `&boardIds=${filterBoardIds.join(",")}` : "";
+      const pages = Math.max(1, Math.ceil((totalQuestionCount || 0) / 200));
+      const ids: string[] = [];
+      const pub = new Map(pubById);
+      for (let pg = 1; pg <= pages; pg++) {
+        const d = await (await fetch(`/api/cmds/resources?page=${pg}&pageSize=200${boardQs}`)).json();
+        for (const q of d.questions || []) {
+          pub.set(q.id, !!q.published);
+          if (q.published) ids.push(q.id);
+        }
+      }
+      setPubById(pub);
+      setSelected(new Set(ids));
+    } finally {
+      setSelectingAll(false);
+    }
+  }
 
   async function createTestFromSelected() {
     const name = testName.trim();
@@ -248,7 +280,7 @@ export default function QuestionBankPage() {
           durationMin: testDuration,
           positive: testPositive,
           negative: testNegative,
-          questionIds: selectedPublished.map((q) => q.id),
+          questionIds: selectedPublished,
         }),
       });
       const d = await r.json();
@@ -314,6 +346,8 @@ export default function QuestionBankPage() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterBoardIds, page]);
+  // a different subject/chapter filter starts a fresh selection; paging keeps it
+  useEffect(() => setSelected(new Set()), [filterBoardIds]);
 
   const counts = useMemo(
     () => ({
@@ -469,6 +503,14 @@ export default function QuestionBankPage() {
                 <button onClick={clearFilter} className="text-blue-600 hover:underline">
                   Clear
                 </button>
+              </div>
+            )}
+            {totalQuestionCount !== null && totalQuestionCount > 0 && (
+              <div className="mt-4 text-sm">
+                <button onClick={selectAllPublished} disabled={selectingAll} className="text-blue-600 hover:underline disabled:opacity-50">
+                  {selectingAll ? "Selecting…" : `Select all published questions in this list (all ${totalQuestionCount}, every page)`}
+                </button>
+                <span className="ml-2 text-xs text-slate-400">Ticks are kept when you move between pages.</span>
               </div>
             )}
             {selected.size > 0 && (
