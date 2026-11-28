@@ -53,6 +53,7 @@ const ADMIN_ONLY_WRITE_PREFIXES = [
   "/api/cmds/tools/signup",
   "/api/cmds/tools/referrals",
   "/api/cmds/tools/course-links",
+  "/api/cmds/performance/settings", // category cut-offs
 ];
 const PER_TARGET_PATHS = ["/api/cmds/tools/people/password"];
 
