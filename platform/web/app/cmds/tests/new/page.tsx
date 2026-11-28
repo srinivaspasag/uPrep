@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
+import { inferCategory } from "@/lib/testCategories";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
@@ -121,6 +123,9 @@ export default function CreateTestPage() {
   const [code, setCode] = useState("");
   const [codeTouched, setCodeTouched] = useState(false);
   const [durationMin, setDurationMin] = useState(30);
+  const [categories, setCategories] = useTestCategories();
+  const [category, setCategory] = useState("");
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [password, setPassword] = useState("");
   const [resultVisibility, setResultVisibility] = useState("VISIBLE");
   const [enablePartialMarks, setEnablePartialMarks] = useState(false);
@@ -480,6 +485,7 @@ export default function CreateTestPage() {
       body: JSON.stringify({
         name: name.trim(),
         code: code.trim(),
+        category,
         durationMin,
         sections,
         userId: session?.id,
@@ -571,6 +577,7 @@ export default function CreateTestPage() {
                   const v = e.target.value;
                   setName(v);
                   if (!codeTouched) setCode(slugifyCode(v));
+                  if (!categoryTouched) setCategory(inferCategory(v, categories));
                 }}
                 placeholder="e.g. Physics — Weekly Practice #2"
                 className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -586,6 +593,19 @@ export default function CreateTestPage() {
                   }}
                   placeholder="e.g. PHYSICS-WEEKLY-2"
                   className="mt-2 w-full max-w-xs rounded-md border border-slate-300 px-3 py-1.5 font-mono text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="mt-4">
+                <TestCategoryPicker
+                  value={category}
+                  onChange={(c) => {
+                    setCategory(c);
+                    setCategoryTouched(true);
+                  }}
+                  categories={categories}
+                  onCategoriesChange={setCategories}
+                  suggested={!categoryTouched}
                 />
               </div>
 

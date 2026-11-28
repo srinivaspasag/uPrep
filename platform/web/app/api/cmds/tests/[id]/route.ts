@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { normalizeCategoryCode } from "@/lib/testCategories";
 import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent } from "@/lib/roles";
@@ -49,6 +50,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       test: {
         id: String(test._id),
         name: test.name || "",
+        category: test.category || "",
         durationMin: test.duration ? Math.round(Number(test.duration) / 60000) : 30,
         password: test.password || "",
         resultVisibility: test.resultVisibility || "VISIBLE",
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
 type EditTestBody = {
   name?: string;
+  category?: string;
   durationMin?: number;
   password?: string;
   resultVisibility?: string;
@@ -113,6 +116,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       set.name = name;
     }
     if (body.durationMin !== undefined) set.duration = Math.max(1, Math.round(Number(body.durationMin) || 30)) * 60 * 1000;
+    if (body.category !== undefined) set.category = normalizeCategoryCode(body.category) || null;
     if (body.password !== undefined) set.password = body.password.trim() || null;
     if (body.resultVisibility !== undefined) set.resultVisibility = body.resultVisibility.toUpperCase();
     if (body.enablePartialMarks !== undefined) set.enablePartialMarks = !!body.enablePartialMarks;

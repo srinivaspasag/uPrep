@@ -1,5 +1,7 @@
 "use client";
 
+import { useTestCategories } from "@/components/TestCategoryPicker";
+import { categoryLabel } from "@/lib/testCategories";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -19,6 +21,7 @@ type Resource = {
   embedUrl?: string | null;
   provider?: string | null;
   count?: number;
+  category?: string | null;
   hidden?: boolean;
   downloadEnabled?: boolean;
   sectionIds?: string[];
@@ -133,8 +136,15 @@ export default function CmdsResourcesPage() {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  const [categories] = useTestCategories();
+  const [categoryFilter, setCategoryFilter] = useState("");
   const sorted = useMemo(() => {
-    const copy = [...rows];
+    const copy = rows.filter(
+      (r) =>
+        typeFilter !== "TEST" ||
+        !categoryFilter ||
+        (categoryFilter === "__none" ? !r.category : r.category === categoryFilter)
+    );
     if (sortBy === "title") copy.sort((a, b) => a.title.localeCompare(b.title));
     else if (sortBy === "sequence") {
       // Same rule students/mobile see (lib/courses.ts): explicit order wins,
@@ -154,7 +164,7 @@ export default function CmdsResourcesPage() {
     // though it was the single most-recently-added item — "Sort By: Date
     // Added" should mean what it says, mixed types included.
     return copy;
-  }, [rows, sortBy]);
+  }, [rows, sortBy, typeFilter, categoryFilter]);
 
   async function moveInSequence(index: number, direction: -1 | 1) {
     const other = index + direction;
@@ -420,6 +430,28 @@ export default function CmdsResourcesPage() {
               </select>
             </label>
 
+            {typeFilter === "TEST" && (
+              <label className="flex flex-col text-[11px] text-slate-400">
+                Test Category
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="mt-0.5 border-b border-slate-300 pb-0.5 text-sm text-slate-700 outline-none"
+                >
+                  <option value="">All categories</option>
+                  {categories.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.code})
+                    </option>
+                  ))}
+                  <option value="__none">No category</option>
+                </select>
+              </label>
+            )}
+
             <label className="flex flex-col text-[11px] text-slate-400">
               Sort By
               <select
@@ -559,7 +591,17 @@ export default function CmdsResourcesPage() {
                       <td className="px-4 py-3 text-slate-500">
                         {r.addedAt ? new Date(r.addedAt).toLocaleDateString() : "—"}
                       </td>
-                      <td className="px-4 py-3 text-slate-400">{label(r.type)}</td>
+                      <td className="px-4 py-3 text-slate-400">
+                        {label(r.type)}
+                        {r.type === "TEST" && r.category && (
+                          <span
+                            title={categoryLabel(r.category, categories)}
+                            className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700"
+                          >
+                            {r.category}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-slate-400">
                         {r.type === "FOLDER" || !r.sectionIds?.length ? (
                           "—"

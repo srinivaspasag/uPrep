@@ -6,6 +6,8 @@ import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import BoardPicker from "@/components/BoardPicker";
 import MathText from "@/components/MathText";
+import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
+import { inferCategory } from "@/lib/testCategories";
 
 type LibQuestion = {
   id: string;
@@ -33,6 +35,11 @@ export default function TestForm({ testId }: { testId: string }) {
   const [name, setName] = useState("");
   const [sectionName, setSectionName] = useState("General");
   const [durationMin, setDurationMin] = useState(30);
+  const [categories, setCategories] = useTestCategories();
+  const [category, setCategory] = useState("");
+  // no category saved yet (older tests): suggest one from the name
+  const [categoryGuessed, setCategoryGuessed] = useState(false);
+  const shownCategory = categoryGuessed ? inferCategory(name, categories) : category;
   const [positive, setPositive] = useState(4);
   const [negative, setNegative] = useState(1);
 
@@ -78,6 +85,8 @@ export default function TestForm({ testId }: { testId: string }) {
         return;
       }
       setName(d.test.name || "");
+      setCategory(d.test.category || "");
+      setCategoryGuessed(!d.test.category);
       setDurationMin(d.test.durationMin || 30);
       setPassword(d.test.password || "");
       setResultVisibility(d.test.resultVisibility || "VISIBLE");
@@ -174,6 +183,7 @@ export default function TestForm({ testId }: { testId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
+          category: shownCategory,
           durationMin,
           password: password.trim(),
           enablePartialMarks,
@@ -258,6 +268,19 @@ export default function TestForm({ testId }: { testId: string }) {
               placeholder="e.g. Physics — Weekly Practice #2"
               className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
+
+            <div className="mt-4">
+              <TestCategoryPicker
+                value={shownCategory}
+                onChange={(c) => {
+                  setCategory(c);
+                  setCategoryGuessed(false);
+                }}
+                categories={categories}
+                onCategoriesChange={setCategories}
+                suggested={categoryGuessed}
+              />
+            </div>
 
             <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
