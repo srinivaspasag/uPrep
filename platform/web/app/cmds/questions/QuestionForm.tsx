@@ -6,6 +6,7 @@ import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import MathText from "@/components/MathText";
 import PictureButton, { pastePicture } from "@/components/PictureButton";
+import PictureOnly, { isPictureOnly, useEditing } from "@/components/PictureOnly";
 import BoardPicker from "@/components/BoardPicker";
 import EquationToolbar from "@/components/EquationToolbar";
 
@@ -43,6 +44,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
   useEffect(() => setBack(backPath()), []);
   const [session, setSession] = useState<UprepSession | null>(null);
   const [content, setContent] = useState("");
+  const editing = useEditing();
   const [type, setType] = useState<QType>("SCQ");
   const [options, setOptions] = useState<string[]>(["", "", "", ""]);
   const [correct, setCorrect] = useState<number[]>([]);
@@ -252,6 +254,10 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
               <EquationToolbar textareaRef={questionRef} value={content} onChange={setContent} />
               <PictureButton fieldRef={questionRef} value={content} onChange={setContent} />
             </div>
+            {isPictureOnly(content) && !editing.isOpen("q") ? (
+              <PictureOnly className="mt-2 text-sm" value={content} onEdit={() => editing.openField("q")} />
+            ) : (
+              <>
             <textarea
               ref={questionRef}
               value={content}
@@ -266,6 +272,8 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                 <span className="text-xs text-slate-400">Preview: </span>
                 <MathText>{content}</MathText>
               </div>
+            )}
+              </>
             )}
 
             <div className="mt-4 flex flex-wrap gap-6">
@@ -344,6 +352,9 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                         onChange={() => toggleCorrect(i)}
                         className="h-4 w-4 accent-emerald-600"
                       />
+                      {isPictureOnly(opt) && !editing.isOpen(`o${i}`) ? (
+                        <PictureOnly className="flex-1 text-sm" value={opt} onEdit={() => editing.openField(`o${i}`)} />
+                      ) : (
                       <input
                         ref={(el) => {
                           optionRefs.current[i] = el;
@@ -355,6 +366,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                         placeholder={`Option ${i + 1}`}
                         className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       />
+                      )}
                       {options.length > 2 && (
                         <button
                           type="button"
@@ -365,7 +377,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                         </button>
                       )}
                     </div>
-                    {(opt.includes("$") || opt.includes("![")) && (
+                    {(opt.includes("$") || opt.includes("![")) && !(isPictureOnly(opt) && !editing.isOpen(`o${i}`)) && (
                       <div className="ml-7 mt-1 rounded bg-slate-50 px-2 py-1 text-sm text-slate-700">
                         <MathText>{opt}</MathText>
                       </div>
@@ -430,6 +442,10 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
               <EquationToolbar textareaRef={solutionRef} value={solution} onChange={setSolution} />
               <PictureButton fieldRef={solutionRef} value={solution} onChange={setSolution} />
             </div>
+            {isPictureOnly(solution) && !editing.isOpen("s") ? (
+              <PictureOnly className="mt-2 text-sm" value={solution} onEdit={() => editing.openField("s")} />
+            ) : (
+              <>
             <textarea
               ref={solutionRef}
               value={solution}
@@ -444,6 +460,8 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                 <span className="text-xs text-slate-400">Preview: </span>
                 <MathText>{solution}</MathText>
               </div>
+            )}
+              </>
             )}
           </div>
 

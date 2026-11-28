@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
+import { secondsLeft, testDurationMs } from "@/lib/examClock";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,13 +25,20 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       .collection(PROGRESS_COLL)
       .findOne({ userId: uid, testId: params.id });
     if (!doc) return NextResponse.json({ progress: null });
+    // Attempt paused before the clock kept running: its clock starts now.
+    if (typeof doc.deadline !== "number" && typeof doc.remaining === "number" && doc.remaining > 0) {
+      doc.deadline = Date.now() + doc.remaining * 1000;
+      await db.collection(PROGRESS_COLL).updateOne({ _id: doc._id, deadline: { $exists: false } }, { $set: { deadline: doc.deadline } });
+    }
     return NextResponse.json({
       progress: {
         answers: doc.answers || {},
         visited: doc.visited || {},
         marked: doc.marked || {},
         currentQId: doc.currentQId || null,
-        remaining: doc.remaining ?? null,
+        // from the server's deadline — the clock kept running while paused
+        remaining: secondsLeft(doc),
+        deadline: doc.deadline ?? null,
         qTime: doc.qTime || {},
         updatedAt: doc.updatedAt,
       },
@@ -56,34 +63,46 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   const b = (await req.json().catch(() => ({}))) as SaveBody;
   try {
     const db = await getDb();
-    // Time left can only go DOWN, and never above the test's own duration.
-    // This record is what keeps Aira closed mid-test (lib/examLock) and what
-    // a resume restores, so a hand-made request must not be able to "run the
-    // clock out" to open Aira and then put the time back, or add time.
-    let remaining: number | null = typeof b.remaining === "number" && Number.isFinite(b.remaining) ? Math.max(0, b.remaining) : null;
-    const prev: any = await db.collection(PROGRESS_COLL).findOne({ userId: uid, testId: params.id }, { projection: { remaining: 1 } });
-    if (typeof prev?.remaining === "number") remaining = remaining === null ? prev.remaining : Math.min(remaining, prev.remaining);
-    if (remaining !== null && ObjectId.isValid(params.id)) {
-      const t: any = await db.collection("tests").findOne({ _id: new ObjectId(params.id) }, { projection: { duration: 1 } });
-      const maxSec = Number(t?.duration) > 0 ? Math.ceil(Number(t.duration) / 1000) : 0;
-      if (maxSec) remaining = Math.min(remaining, maxSec);
+    const now = Date.now();
+    // The deadline is fixed by the server when the attempt is first saved
+    // (the test page saves the moment the exam starts) and never moves.
+    const existing: any = await db
+      .collection(PROGRESS_COLL)
+      .findOne({ userId: uid, testId: params.id }, { projection: { deadline: 1, remaining: 1 } });
+    // Already submitted: a late autosave must not re-open the attempt.
+    if (!existing) {
+      const done = await db
+        .collection("userentityattempts")
+        .findOne({ userId: uid, "entity.id": params.id, finished: true }, { projection: { _id: 1 } });
+      if (done) return NextResponse.json({ ok: false, finished: true });
+    }
+    let deadline: number | undefined;
+    if (typeof existing?.deadline !== "number") {
+      const dur = await testDurationMs(db, params.id);
+      const clientLeft = typeof b.remaining === "number" && b.remaining > 0 ? b.remaining * 1000 : null;
+      // a resumed legacy attempt keeps what it had left; a new one gets the
+      // full duration (never more than the test allows)
+      const left = existing ? (typeof existing.remaining === "number" ? existing.remaining * 1000 : clientLeft) : dur ?? clientLeft;
+      if (left) deadline = now + Math.min(left, dur ?? left);
     }
     await db.collection(PROGRESS_COLL).updateOne(
       { userId: uid, testId: params.id },
       {
         $set: {
+          ...(deadline ? { deadline } : {}),
           answers: b.answers || {},
           visited: b.visited || {},
           marked: b.marked || {},
           currentQId: b.currentQId || null,
-          remaining,
+          remaining: typeof b.remaining === "number" ? b.remaining : null,
           qTime: b.qTime || {},
-          updatedAt: Date.now(),
+          updatedAt: now,
         },
       },
       { upsert: true }
     );
-    return NextResponse.json({ ok: true });
+    const saved: any = await db.collection(PROGRESS_COLL).findOne({ userId: uid, testId: params.id }, { projection: { deadline: 1 } });
+    return NextResponse.json({ ok: true, left: typeof saved?.deadline === "number" ? secondsLeft(saved) : null });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Save failed" }, { status: 500 });
   }
