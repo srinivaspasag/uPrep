@@ -9,6 +9,7 @@ import BoardPicker from "@/components/BoardPicker";
 import CmdsShell from "@/components/CmdsShell";
 import PictureButton, { pastePicture } from "@/components/PictureButton";
 import PictureOnly, { isPictureOnly, useEditing } from "@/components/PictureOnly";
+import { PDF_TEST_KEY, readPdfTestSettings, type PdfTestSettings } from "@/lib/pdfTest";
 import { LETTERS, parseAnswerKey, parseNumericKey, parseSolutions, splitOptions, splitQuestionBlocks } from "@/lib/questionImport";
 
 // Bulk-import many single-correct MCQs at once from a pasted question bank +
@@ -55,6 +56,23 @@ export default function BulkImportQuestionsPage() {
   const [rows, setRows] = useState<ParsedRow[] | null>(null);
   const editing = useEditing();
   const [step, setStep] = useState<"input" | "review" | "done">("input");
+  // Create Test → "From a question paper (PDF)": every question is ticked;
+  // the ticked ones become the test (lib/pdfTest).
+  const [forTest, setForTest] = useState<PdfTestSettings | null>(null);
+  const [excluded, setExcluded] = useState<Set<number>>(new Set()); // by question number
+  const [marks, setMarks] = useState({ positive: 4, negative: 1 });
+  const [subjectName, setSubjectName] = useState("");
+  const [createdTest, setCreatedTest] = useState<{ id: string; name: string; count: number } | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("forTest")) setForTest(readPdfTestSettings());
+  }, []);
+  const toggleInclude = (num: number) =>
+    setExcluded((prev) => {
+      const n = new Set(prev);
+      if (n.has(num)) n.delete(num);
+      else n.add(num);
+      return n;
+    });
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{ done: number; failed: number; errors: string[] } | null>(null);
   const [extracting, setExtracting] = useState<"questions" | "answers" | "solutions" | null>(null);
@@ -227,7 +245,9 @@ export default function BulkImportQuestionsPage() {
     setImporting(true);
     let done = 0;
     const errors: string[] = [];
-    for (const r of rows) {
+    const ids: string[] = [];
+    const todo = forTest ? rows.filter((r) => !excluded.has(r.num)) : rows;
+    for (const r of todo) {
       const correctIdx = LETTERS.indexOf(r.correctLetter.toLowerCase());
       if (r.layout === "numerical") {
         const v = (r.numericAnswer || "").trim();
@@ -251,7 +271,10 @@ export default function BulkImportQuestionsPage() {
           });
           const d = await res.json();
           if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
-          else done++;
+          else {
+            done++;
+            if (d.id) ids.push(d.id);
+          }
         } catch {
           errors.push(`Q${r.num}: network error`);
         }
@@ -286,12 +309,50 @@ export default function BulkImportQuestionsPage() {
         });
         const d = await res.json();
         if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
-        else done++;
+        else {
+          done++;
+          if (d.id) ids.push(d.id);
+        }
       } catch {
         errors.push(`Q${r.num}: network error`);
       }
     }
-    setResult({ done, failed: rows.length - done, errors });
+    if (forTest && ids.length) {
+      // publish the imported questions into the gradable library, then make
+      // the test from them — in the paper's order
+      try {
+        const pub = await fetch("/api/cmds/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids, userId: session.id }),
+        }).then((r) => r.json());
+        if (pub.error) throw new Error(pub.error);
+        const t = await fetch("/api/cmds/tests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: forTest.name,
+            code: forTest.code,
+            category: forTest.category,
+            durationMin: forTest.durationMin,
+            password: forTest.password,
+            resultVisibility: forTest.resultVisibility,
+            enablePartialMarks: forTest.enablePartialMarks,
+            enableSectionLocking: forTest.enableSectionLocking,
+            autoResumeTest: forTest.autoResumeTest,
+            folderId: forTest.folderId || undefined,
+            userId: session.id,
+            sections: [{ name: subjectName || "General", positive: marks.positive, negative: marks.negative, questionIds: ids }],
+          }),
+        }).then((r) => r.json());
+        if (t.error || !t.id) throw new Error(t.error || "the test wasn't created");
+        setCreatedTest({ id: t.id, name: forTest.name, count: ids.length });
+        sessionStorage.removeItem(PDF_TEST_KEY);
+      } catch (e: any) {
+        errors.push(`Questions were imported, but the test couldn't be created: ${e?.message || e}. Create it from Create Test → Pick questions manually.`);
+      }
+    }
+    setResult({ done, failed: todo.length - done, errors });
     setImporting(false);
     setStep("done");
   }
@@ -301,7 +362,7 @@ export default function BulkImportQuestionsPage() {
     <main className="mx-auto max-w-5xl px-4 py-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-800">Bulk Import Questions</h1>
+          <h1 className="text-2xl font-semibold text-slate-800">{forTest ? "Create Test from a Question Paper" : "Bulk Import Questions"}</h1>
           <p className="mt-1 text-slate-500">
             Upload or paste a numbered question paper (options a) b) c) d), (1)…(4) or 1)…4) — two-column PDFs are
             fine) and its answer key — review the parsed result, then import in one go.
@@ -312,13 +373,21 @@ export default function BulkImportQuestionsPage() {
         </Link>
       </div>
 
+      {forTest && step !== "done" && (
+        <div className="mt-4 rounded-md bg-emerald-50 px-4 py-3 text-sm text-emerald-800 ring-1 ring-emerald-200">
+          Creating test <span className="font-semibold">{forTest.name}</span> ({forTest.durationMin} min). Upload the
+          faculty-verified question paper with its answer key (and solutions). In the next step every question is
+          ticked — untick only the ones to leave out.
+        </div>
+      )}
+
       {step === "input" && (
         <div className="mt-6 space-y-5">
           <div className="rounded-xl bg-white p-5 ring-1 ring-black/5">
             <label className="block text-sm font-medium text-slate-700">
               Tag all imported questions to a chapter (recommended)
             </label>
-            <BoardPicker selected={boardIds} onChange={setBoardIds} />
+            <BoardPicker selected={boardIds} onChange={setBoardIds} onSubjectChange={setSubjectName} />
           </div>
 
           <div className="rounded-xl bg-white p-5 ring-1 ring-black/5">
@@ -513,13 +582,60 @@ export default function BulkImportQuestionsPage() {
             </button>
           </div>
 
+          {forTest && (
+            <div className="sticky top-0 z-10 flex flex-wrap items-center gap-4 rounded-md bg-white px-4 py-3 text-sm shadow ring-1 ring-black/5">
+              <span className="font-medium text-slate-700">
+                {rows.length - rows.filter((r) => excluded.has(r.num)).length} of {rows.length} questions ticked for the test
+              </span>
+              <button onClick={() => setExcluded(new Set())} className="text-blue-600 hover:underline">
+                Tick all
+              </button>
+              <button onClick={() => setExcluded(new Set(rows.map((r) => r.num)))} className="text-slate-500 hover:underline">
+                Untick all
+              </button>
+              <span className="ml-auto flex items-center gap-2 text-slate-600">
+                Marks: +
+                <input
+                  type="number"
+                  min={1}
+                  value={marks.positive}
+                  onChange={(e) => setMarks((m) => ({ ...m, positive: Math.max(1, Number(e.target.value) || 1) }))}
+                  className="w-14 rounded border border-slate-300 px-2 py-1"
+                />
+                −
+                <input
+                  type="number"
+                  min={0}
+                  value={marks.negative}
+                  onChange={(e) => setMarks((m) => ({ ...m, negative: Math.max(0, Number(e.target.value) || 0) }))}
+                  className="w-14 rounded border border-slate-300 px-2 py-1"
+                />
+              </span>
+            </div>
+          )}
+
           {rows.map((r, i) => (
             <div
               key={i}
-              className={`rounded-xl bg-white p-5 ring-1 ${r.parseOk ? "ring-black/5" : "ring-2 ring-amber-300"}`}
+              className={`rounded-xl bg-white p-5 ring-1 ${r.parseOk ? "ring-black/5" : "ring-2 ring-amber-300"} ${
+                forTest && excluded.has(r.num) ? "opacity-50" : ""
+              }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-blue-600">Q{r.num}</span>
+                {forTest ? (
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={!excluded.has(r.num)}
+                      onChange={() => toggleInclude(r.num)}
+                      className="h-5 w-5 accent-emerald-600"
+                    />
+                    <span className="font-semibold text-blue-600">Q{r.num}</span>
+                    {excluded.has(r.num) && <span className="text-xs text-slate-500">left out of the test</span>}
+                  </label>
+                ) : (
+                  <span className="font-semibold text-blue-600">Q{r.num}</span>
+                )}
                 <div className="flex items-center gap-3">
                   {r.layout === "numerical" ? (
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
@@ -652,10 +768,16 @@ export default function BulkImportQuestionsPage() {
           <div className="flex items-center gap-3">
             <button
               onClick={importAll}
-              disabled={importing || rows.length === 0}
+              disabled={importing || rows.length === 0 || (!!forTest && excluded.size >= rows.length)}
               className="rounded-md bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
-              {importing ? "Importing…" : `Import ${rows.length} question${rows.length === 1 ? "" : "s"}`}
+              {importing
+                ? forTest
+                  ? "Creating the test…"
+                  : "Importing…"
+                : forTest
+                ? `Create test with ${rows.length - rows.filter((r) => excluded.has(r.num)).length} questions`
+                : `Import ${rows.length} question${rows.length === 1 ? "" : "s"}`}
             </button>
           </div>
         </div>
@@ -663,10 +785,21 @@ export default function BulkImportQuestionsPage() {
 
       {step === "done" && result && (
         <div className="mt-6 rounded-xl bg-white p-8 text-center ring-1 ring-black/5">
-          <div className="text-4xl">{result.failed === 0 ? "✅" : "⚠️"}</div>
+          <div className="text-4xl">{result.failed === 0 && (!forTest || createdTest) ? "✅" : "⚠️"}</div>
           <h2 className="mt-3 text-xl font-semibold text-slate-800">
-            Imported {result.done} of {result.done + result.failed}
+            {createdTest
+              ? `Test "${createdTest.name}" created with ${createdTest.count} questions`
+              : `Imported ${result.done} of ${result.done + result.failed}`}
           </h2>
+          {createdTest && (
+            <p className="mt-2 text-sm text-slate-500">
+              Next: add it to a section and make it visible to students (Resources → the test&apos;s ⋯ menu), or{" "}
+              <Link href={`/cmds/tests/${createdTest.id}/edit`} className="text-blue-600 hover:underline">
+                open the test
+              </Link>
+              .
+            </p>
+          )}
           {result.errors.length > 0 && (
             <div className="mx-auto mt-4 max-w-md rounded-md bg-red-50 p-3 text-left text-xs text-red-700 ring-1 ring-red-200">
               {result.errors.map((e, i) => (
