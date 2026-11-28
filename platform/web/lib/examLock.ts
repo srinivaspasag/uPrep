@@ -1,21 +1,17 @@
 import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { getDb } from "./mongo";
+import { LEGACY_LOCK_MS, stillRunning } from "./examClock";
 
 // Aira (AI doubts) is closed to a student while they have a test in
 // progress — otherwise "Pause & exit", ask Aira, resume answers the paper.
 //
 // A test is "in progress" when the test page has saved progress for it
-// (testprogress — written on start, after every answer, every 15 s and on
-// Pause & exit; removed only once the attempt is submitted, or by an admin's
-// End/Reset in Test Analytics) and the student has no finished attempt for it.
-//
-// There is deliberately no time-based expiry and no "time ran out" escape:
-// a paused attempt can be resumed at any later date, so any expiry here
-// would let "pause, wait, ask Aira, resume" through. The way out is to
-// submit the test (the lock screen links to it); a test whose time has run
-// out is submitted automatically when it is opened. Progress for a test that
-// no longer exists is ignored, so it can't lock Aira for good.
+// (testprogress — written when the exam starts, every few seconds while
+// attempting and on Pause & exit, deleted on submit), its time is not over,
+// and the student has no finished attempt for it. The clock keeps running
+// while paused (lib/examClock), so Aira stays closed until the student
+// submits or the test's time runs out — no matter how long they pause.
 
 export type ActiveExam = { testId: string; testName: string };
 
@@ -24,11 +20,12 @@ export async function activeExam(userId: string): Promise<ActiveExam | null> {
   const db = await getDb();
   const open: any[] = await db
     .collection("testprogress")
-    .find({ userId })
+    .find({ userId, $or: [{ deadline: { $gt: Date.now() } }, { deadline: { $exists: false }, updatedAt: { $gt: Date.now() - LEGACY_LOCK_MS } }] })
     .sort({ updatedAt: -1 })
     .limit(20)
     .toArray();
   for (const p of open) {
+    if (!stillRunning(p)) continue;
     const testId = String(p.testId);
     const finished = await db
       .collection("userentityattempts")

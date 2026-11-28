@@ -707,6 +707,19 @@ export default function BulkImportQuestionsPage() {
               )}
               <div className="mt-3">
                 <label className="text-xs font-medium text-slate-500">Solution</label>
+                {PICTURE_ONLY.test(r.solution) && !editing[`${i}:s`] ? (
+                  <div className="mt-1 rounded-md border border-slate-200 bg-white p-2 text-xs">
+                    <MathText>{r.solution}</MathText>
+                    <button
+                      type="button"
+                      onClick={() => setEditing((m) => ({ ...m, [`${i}:s`]: true }))}
+                      className="mt-1 text-xs text-slate-400 hover:text-blue-600"
+                    >
+                      Edit as text
+                    </button>
+                  </div>
+                ) : (
+                  <>
                 <textarea
                   value={r.solution}
                   onChange={(e) => updateRow(i, { solution: e.target.value })}
@@ -719,6 +732,8 @@ export default function BulkImportQuestionsPage() {
                   <div className="mt-1 rounded bg-slate-50 px-2 py-1 text-xs text-slate-700">
                     <MathText>{r.solution}</MathText>
                   </div>
+                )}
+                  </>
                 )}
               </div>
               {!r.correctLetter && r.layout !== "numerical" && (

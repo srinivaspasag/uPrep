@@ -447,8 +447,11 @@ await group("13. Aira stays closed while a test is paused", async () => {
   check("can't delete own progress mid-test", (await call("st3", P, { method: "DELETE" })).status === 409 && (await locked()));
   await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 0 }));
   check("'0 s left' by hand doesn't open Aira", await locked());
-  await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 7200 }));
-  check("…and the time can't be put back", (await call("st3", P)).j?.progress?.remaining === 0);
+  await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 999999 }));
+  // The server fixes the deadline when the exam starts (lib/examClock): what
+  // the page reports is ignored, so neither "0 s" nor extra time sticks.
+  const left = (await call("st3", P)).j?.progress?.remaining;
+  check("…and the clock is the server's, whatever the page sends", left > 10700 && left <= 10800, String(left));
   await call("spectra", "/api/cmds/tests/attempts", json("POST", { action: "end", testId: ids.LT, userId: ids.ST3 }));
   await call("st3", P, json("PUT", { answers: {}, remaining: 999999 }));
   check("clock capped at the test's duration", (await call("st3", P)).j?.progress?.remaining === 10800);
