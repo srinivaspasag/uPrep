@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { isStudentProfile } from "@/lib/roles";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession, setSession, setImpersonating, type UprepSession } from "@/lib/session";
 import { isStaff } from "@/lib/roles";
@@ -147,7 +148,7 @@ export default function PeoplePage() {
                 Send Email
               </button>
             )}
-            {profile === "STUDENT" && (
+            {isAdmin && profile === "STUDENT" && (
               <Link
                 href="/cmds/tools/people/bulk"
                 className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
@@ -155,12 +156,16 @@ export default function PeoplePage() {
                 Bulk Upload
               </Link>
             )}
-            <button
-              onClick={() => setAddOpen(true)}
-              className="rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
-            >
-              + Add {profile === "STUDENT" ? "Student" : "Member"}
-            </button>
+            {isAdmin ? (
+              <button
+                onClick={() => setAddOpen(true)}
+                className="rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
+              >
+                + Add {profile === "STUDENT" ? "Student" : profile === "TEACHER" ? "Teacher" : "Member"}
+              </button>
+            ) : (
+              <span className="text-xs text-slate-400">Only the institute admin can add or change people.</span>
+            )}
           </div>
         </div>
 
@@ -307,24 +312,32 @@ export default function PeoplePage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-2 text-xs">
-                        <button
-                          onClick={() => setEditing(m)}
-                          className="text-blue-600 hover:underline"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => setResetting(m)}
-                          className="text-amber-600 hover:underline"
-                        >
-                          Reset password
-                        </button>
-                        <button
-                          onClick={() => impersonate(m)}
-                          className="text-purple-600 hover:underline"
-                        >
-                          Login as
-                        </button>
+                        {/* Teachers: view only, plus helping students
+                            (reset password / Login as) — lib/roles */}
+                        {isAdmin && (
+                          <button
+                            onClick={() => setEditing(m)}
+                            className="text-blue-600 hover:underline"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {(isAdmin || isStudentProfile(m.profile)) && (
+                          <button
+                            onClick={() => setResetting(m)}
+                            className="text-amber-600 hover:underline"
+                          >
+                            Reset password
+                          </button>
+                        )}
+                        {(isAdmin || isStudentProfile(m.profile)) && (
+                          <button
+                            onClick={() => impersonate(m)}
+                            className="text-purple-600 hover:underline"
+                          >
+                            Login as
+                          </button>
+                        )}
                         {isAdmin && (
                           <button
                             onClick={() => deactivate(m)}
@@ -927,6 +940,12 @@ function AddMemberModal({
         {/* See the Edit modal's matching comment — legacy's real Program/
             Center/Section mapping applies to any profile, not just
             STUDENT/TEACHER. */}
+        {profile === "TEACHER" ? (
+          <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            Teachers can create and edit content, questions and tests, and see test analytics, for all programs.
+            Making content visible to students, and managing people and programs, stays with the institute admin.
+          </p>
+        ) : (
         <div className="mt-3">
           <MappingPicker
             programs={programs}
@@ -937,6 +956,7 @@ function AddMemberModal({
             initialProgramId={initialProgramId}
           />
         </div>
+        )}
         {error && <div className="mt-3 text-sm text-red-600">{error}</div>}
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={onClose} className="rounded px-3 py-1.5 text-sm text-slate-500 hover:bg-slate-100">

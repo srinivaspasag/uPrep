@@ -8,7 +8,7 @@ import {
   sessionCookieOptions,
 } from "@/lib/auth-session";
 import { sessionFromReq } from "@/lib/server-session";
-import { isStaff, isSuperAdmin } from "@/lib/roles";
+import { isAdminProfile, isStaff, isStudentProfile, isSuperAdmin } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -43,6 +43,9 @@ export async function POST(req: NextRequest) {
     if (!superAdmin && target.orgId !== admin.orgId)
       return NextResponse.json({ error: "That member belongs to another institute" }, { status: 403 });
 
+    // Teachers may "Login as" students only — never as a staff member/admin.
+    if (!isAdminProfile(admin.profile) && !isStudentProfile(target.profile))
+      return NextResponse.json({ error: "Only institute admins can log in as a staff member." }, { status: 403 });
     const targetSuper = target?.isSuperAdmin === true || target?.extraInfo?.isSuperAdmin === true;
     if (targetSuper && !superAdmin)
       return NextResponse.json({ error: "Cannot impersonate an administrator" }, { status: 403 });
