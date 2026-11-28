@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { LOCKED_QUESTION_MSG, questionLockedFor } from "@/lib/testLock";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent } from "@/lib/roles";
 import { normalizeDifficulty } from "@/lib/difficulty";
@@ -35,7 +36,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       ? [String(q.solutionInfo.answer)]
       : [];
 
+    const lockedBy = await questionLockedFor(db, session?.profile, id);
     return NextResponse.json({
+      lockedForYou: lockedBy.length > 0,
+      lockedBy,
       question: {
         id: String(q._id),
         type,
@@ -89,6 +93,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
 
   const b = (await req.json().catch(() => ({}))) as EditBody;
+  if ((await questionLockedFor(await getDb(), session?.profile, id)).length)
+    return NextResponse.json({ error: LOCKED_QUESTION_MSG }, { status: 403 });
 
   if (b.action === "unpublish") {
     try {

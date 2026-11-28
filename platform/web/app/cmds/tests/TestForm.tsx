@@ -39,6 +39,8 @@ export default function TestForm({ testId }: { testId: string }) {
   const [category, setCategory] = useState("");
   // no category saved yet (older tests): suggest one from the name
   const [categoryGuessed, setCategoryGuessed] = useState(false);
+  // published to students → only the admin may change it (lib/testLock)
+  const [lockedForYou, setLockedForYou] = useState(false);
   const shownCategory = categoryGuessed ? inferCategory(name, categories) : category;
   const [positive, setPositive] = useState(4);
   const [negative, setNegative] = useState(1);
@@ -95,6 +97,7 @@ export default function TestForm({ testId }: { testId: string }) {
       setAutoResumeTest(!!d.test.autoResumeTest);
       setFolderId(d.test.folderId || null);
       setQuestionsLocked(!!d.questionsLocked);
+      setLockedForYou(!!d.lockedForYou);
       setAttemptCount(d.attemptCount || 0);
       setMultiSection(!d.singleSection);
       setTestQIds((d.sections || []).flatMap((sec: { questionIds?: string[] }) => sec.questionIds || []));
@@ -245,6 +248,12 @@ export default function TestForm({ testId }: { testId: string }) {
         <p className="mt-1 text-slate-500">
           Change this test's settings. It's attemptable and auto-graded in the learn app immediately.
         </p>
+        {lockedForYou && (
+          <div className="mt-4 rounded-md bg-red-50 px-3 py-3 text-sm text-red-700 ring-1 ring-red-200">
+            🔒 This test is published to students, so it can only be changed by the institute admin. You can still
+            view it here.
+          </div>
+        )}
         {questionsLocked && (
           <div className="mt-4 rounded-md bg-amber-50 px-3 py-3 text-sm text-amber-700 ring-1 ring-amber-200">
             {attemptCount} student{attemptCount === 1 ? " has" : "s have"} already completed this test, so its
@@ -524,13 +533,15 @@ export default function TestForm({ testId }: { testId: string }) {
           )}
 
           <div className="flex gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving ? "Saving…" : "Save Changes"}
-            </button>
+            {!lockedForYou && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? "Saving…" : "Save Changes"}
+              </button>
+            )}
             <Link
               href={backHref}
               className="rounded-md border border-slate-300 px-5 py-2.5 text-sm text-slate-600 hover:bg-slate-100"

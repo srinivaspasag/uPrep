@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { LOCKED_MSG, testLockedFor } from "@/lib/testLock";
 import { DEFAULT_TEST_CATEGORIES, inferCategory } from "@/lib/testCategories";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveOrgId } from "@/lib/org-scope";
@@ -317,6 +318,10 @@ export async function PATCH(req: NextRequest) {
   const db = await getDb();
   if (!(await requireOwnedDoc(db, coll, b.id, orgId)))
     return NextResponse.json({ error: "Not found, or you don't own this content — granted content is read-only." }, { status: 403 });
+  // published tests: rename/move/etc. only by the admin (visibility actions
+  // are admin-only anyway)
+  if (coll === "tests" && (b.action === "rename" || b.action === "move") && (await testLockedFor(db, callerSession?.profile, b.id)))
+    return NextResponse.json({ error: LOCKED_MSG }, { status: 403 });
 
   const set: Record<string, unknown> = { lastUpdated: Date.now() };
   if (b.action === "rename") {
@@ -416,6 +421,7 @@ export async function DELETE(req: NextRequest) {
   const db = await getDb();
   if (!(await requireOwnedDoc(db, coll, id, orgId)))
     return NextResponse.json({ error: "Not found, or you don't own this content — granted content is read-only." }, { status: 403 });
+  if (coll === "tests" && (await testLockedFor(db, session?.profile, id))) return NextResponse.json({ error: LOCKED_MSG }, { status: 403 });
 
   try {
     await db
