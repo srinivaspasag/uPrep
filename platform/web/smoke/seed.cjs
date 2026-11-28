@@ -114,7 +114,31 @@ if (!uri || !dbName || !/127\.0\.0\.1|localhost/.test(uri)) {
     buyerEmail: "buyer@smoke.local", deviceIds: [], timeCreated: now, lastUpdated: now,
   });
 
-  const out = { P, S, S2, M, C1, PHY, D1, D2, D3, EXTRA, SPHY, RCHEM, CENTER, PROG, OTHER_PROG, SEC1, SEC2, OTHER_SEC, REP, REP_SEC, ST1, ST2, ST3, QM: QM._id, QS: QS._id, QX: QX._id, G1, G2, T1, V1, PCH, TB1, TB2, JP, G3 };
+  // Test analytics fixture: a 2-subject Spectra test (+4/-1). ST1 scores 7 on
+  // the first try and 0 on a retake (best 7); ST2 scores 3. A staff attempt
+  // (non-member id) must be ignored. No contentSrc, so content lists ignore it.
+  const AT = id(), AQ1 = String(id()), AQ2 = String(id()), AQ3 = String(id());
+  const mk = { positive: 4, negative: 1 };
+  await db.collection("tests").insertOne({ _id: AT, name: "Smoke Analytics Test", metadata: [
+    { name: "Physics", qIds: [AQ1, AQ2], marks: { [AQ1]: mk, [AQ2]: mk } },
+    { name: "Chemistry", qIds: [AQ3], marks: { [AQ3]: mk } },
+  ] });
+  const attempt = async (userId, t0, verdicts) => {
+    const _id = id();
+    await db.collection("userentityattempts").insertOne({ _id, orgId: String(S), userId, entity: { type: "TEST", id: String(AT) }, finished: true, timeCreated: t0, endTime: t0 + 600000 });
+    await db.collection("userquestionattempts").insertMany(Object.entries(verdicts).map(([qId, v]) =>
+      ({ attemptId: String(_id), qId, isJudgeable: true, isCorrect: v, answerGiven: ["a"], timeTaken: 30 })));
+  };
+  await attempt(String(ST1), now - 9e6, { [AQ1]: "CORRECT", [AQ2]: "INCORRECT", [AQ3]: "CORRECT" });
+  await attempt(String(ST1), now - 5e6, { [AQ1]: "INCORRECT" });
+  await attempt(String(ST2), now - 8e6, { [AQ1]: "CORRECT", [AQ3]: "INCORRECT" });
+  await attempt("u-spectra", now - 7e6, { [AQ1]: "CORRECT", [AQ2]: "CORRECT", [AQ3]: "CORRECT" });
+
+  // Exam-lock fixture: a 3-hour test ST3 has not taken yet.
+  const LT = id();
+  await db.collection("tests").insertOne({ _id: LT, name: "Smoke Lock Test", duration: 3 * 3600e3, metadata: [] });
+
+  const out = { P, S, S2, M, C1, PHY, D1, D2, D3, EXTRA, SPHY, RCHEM, CENTER, PROG, OTHER_PROG, SEC1, SEC2, OTHER_SEC, REP, REP_SEC, ST1, ST2, ST3, QM: QM._id, QS: QS._id, QX: QX._id, G1, G2, T1, V1, PCH, TB1, TB2, JP, G3, AT, LT };
   console.log(JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, String(v)]))));
   await c.close();
 })().catch((e) => {

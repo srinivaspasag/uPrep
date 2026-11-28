@@ -372,6 +372,90 @@ await group("11. Board-tagged content published to an own-content program", asyn
   check("other sections' students don't get it", !has((await studentFolder("st1", ids.D2)).items, "Tagged Subject Book"));
 });
 
+await group("12. Individual student scores in analytics", async () => {
+  const sheet = (await call("spectra", `/api/cmds/tests/analytics?testId=${ids.AT}`)).j?.resultSheet || [];
+  const s1 = sheet.find((r) => r.userId === ids.ST1);
+  check("result sheet: every student, best attempt, staff ignored",
+    sheet.length === 2 && s1?.score === 7 && s1?.rank === 1 && s1?.attempts === 2, JSON.stringify(sheet.map((r) => [r.name, r.score, r.rank])));
+
+  const prog = (await call("spectra", `/api/cmds/programs/${ids.PROG}/analytics`)).j || {};
+  const col = (prog.tests || []).findIndex((t) => t.id === ids.AT);
+  const row = (uid) => (prog.students || []).find((x) => x.userId === uid);
+  check("program analytics lists each student's score per test",
+    col >= 0 && row(ids.ST1)?.scores?.[col]?.score === 7 && row(ids.ST2)?.scores?.[col]?.score === 3 &&
+      row(ids.ST1)?.rank === 1 && row(ids.ST2)?.rank === 2,
+    JSON.stringify(prog.students));
+
+  const list = (await call("spectra", "/api/cmds/students/analytics")).j?.students || [];
+  check("student analytics: list of students who took tests",
+    list.length === 2 && list.find((x) => x.userId === ids.ST1)?.avgPercent === 58.3, JSON.stringify(list));
+
+  const d = (await call("spectra", `/api/cmds/students/analytics?userId=${ids.ST1}`)).j || {};
+  const t = d.tests?.find((x) => x.testId === ids.AT);
+  const phy = t?.sections?.find((x) => x.name === "Physics");
+  check("student analytics: score, rank, subject-wise vs class",
+    t?.score === 7 && t?.rank === 1 && t?.totalStudents === 2 && t?.attempts === 2 && t?.correct === 2 && t?.wrong === 1 &&
+      phy?.score === 3 && phy?.classAvg === 3.5 && d.subjects?.length === 2,
+    JSON.stringify(t));
+
+  const other = (await call("fresh", `/api/cmds/students/analytics?userId=${ids.ST1}`)).j || {};
+  check("another institute sees nothing of this student", (other.tests || []).length === 0 && other.student?.name === "Student");
+  check("students can't open staff analytics", (await call("st1", "/api/cmds/students/analytics")).status !== 200);
+});
+
+await group("14. Student-wise test report and My Analytics", async () => {
+  // Fixture (seed.cjs AT): ST1 best = Physics 4-1 = 3, Chemistry 4 -> 7/12,
+  // rank 1 of 2; ST2 = Physics 4, Chemistry -1 -> 3.
+  const r = (await call("spectra", `/api/cmds/tests/${ids.AT}/report?userId=${ids.ST1}`)).j || {};
+  const sec = (n) => r.sections?.find((s) => s.name === n);
+  check("institute report: score, rank, subject ranks, best attempt",
+    r.overall?.score === 7 && r.overall?.rank === 1 && r.overall?.totalStudents === 2 && r.overall?.attempts === 2 &&
+      sec("Physics")?.score === 3 && sec("Physics")?.rank === 2 && sec("Chemistry")?.rank === 1 && r.overall?.topper?.score === 7,
+    JSON.stringify({ overall: r.overall, sections: r.sections }));
+  check("institute report: every question with verdict, marks and time",
+    r.questions?.length === 3 && r.questions[0].verdict === "CORRECT" && r.questions[1].verdict === "INCORRECT" &&
+      r.questions[1].marks === -1 && r.questions[1].chosen?.[0] === "0" && r.questions[0].timeSec === 30,
+    JSON.stringify(r.questions));
+  check("another institute can't open the report",
+    (await call("fresh", `/api/cmds/tests/${ids.AT}/report?userId=${ids.ST1}`)).status === 404);
+  check("students can't open the staff report", (await call("st1", `/api/cmds/tests/${ids.AT}/report?userId=${ids.ST2}`)).status !== 200);
+
+  const mine = (await call("st1", `/api/tests/${ids.AT}/report`)).j || {};
+  check("student sees their own report (same numbers)",
+    mine.student?.userId === ids.ST1 && mine.overall?.score === 7 && mine.overall?.rank === 1);
+  const theirs = (await call("st2", `/api/tests/${ids.AT}/report?userId=${ids.ST1}`)).j || {};
+  check("a student can't read another student's report", theirs.student?.userId === ids.ST2 && theirs.overall?.score === 3);
+  check("report needs a login", (await call("none", `/api/tests/${ids.AT}/report`)).status === 401);
+
+  const a = (await call("st1", "/api/learn/analytics")).j || {};
+  const res = a.results?.find((x) => x.entityId === ids.AT);
+  const pt = a.trend?.find((x) => x.testId === ids.AT);
+  check("My Analytics: % from section marks, rank, class average and highest",
+    res?.percent === 58.3 && res?.totalMarks === 12 && res?.rank === 1 && pt?.avg === 41.7 && pt?.high === 58.3 &&
+      pt?.subjects?.Physics?.pct === 37.5 && a.summary?.avgScore === 58.3,
+    JSON.stringify({ res, pt, summary: a.summary }));
+});
+
+await group("13. Aira stays closed while a test is paused", async () => {
+  // Found on review: pause, ask Aira, resume could be done by waiting a day,
+  // by deleting the saved progress, or by sending "0 s left" then the real
+  // time back — and a student could add time to their own clock.
+  const P = `/api/tests/${ids.LT}/progress`;
+  const locked = async () => (await call("st3", "/api/learn/exam-lock")).j?.locked === true;
+  await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 7200, currentQId: "q2" }));
+  check("paused test closes Aira", (await locked()) && (await call("st3", "/api/learn/doubts")).status === 423);
+  check("can't delete own progress mid-test", (await call("st3", P, { method: "DELETE" })).status === 409 && (await locked()));
+  await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 0 }));
+  check("'0 s left' by hand doesn't open Aira", await locked());
+  await call("st3", P, json("PUT", { answers: { q1: 1 }, remaining: 7200 }));
+  check("…and the time can't be put back", (await call("st3", P)).j?.progress?.remaining === 0);
+  await call("spectra", "/api/cmds/tests/attempts", json("POST", { action: "end", testId: ids.LT, userId: ids.ST3 }));
+  await call("st3", P, json("PUT", { answers: {}, remaining: 999999 }));
+  check("clock capped at the test's duration", (await call("st3", P)).j?.progress?.remaining === 10800);
+  await call("spectra", "/api/cmds/tests/attempts", json("POST", { action: "end", testId: ids.LT, userId: ids.ST3 }));
+  check("admin End reopens Aira", !(await locked()));
+});
+
 orgStub.close();
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length) {

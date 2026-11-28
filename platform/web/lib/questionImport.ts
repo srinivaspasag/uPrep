@@ -15,44 +15,88 @@ export const LETTERS = ["a", "b", "c", "d"];
 // "N." / "N]" numbering to fall back on.
 function parenIsOptionStyle(text: string): boolean {
   const paren = Array.from(text.matchAll(/(?:^|\n)\s*(\d{1,3})\s*\)\s+/g)).map((m) => parseInt(m[1], 10));
-  const other = Array.from(text.matchAll(/(?:^|\n)\s*(\d{1,3})\s*[.\]]\s+/g)).length;
+  // question numbers in another style: "12." "12]" "Q12" "Q.12"
+  const other = Array.from(text.matchAll(/(?:^|\n)\s*(?:Q\.?\s*\d{1,3}\s*[.):]?|\d{1,3}\s*[.\]])\s+/gi)).length;
   if (paren.length < 4 || other < 2) return false;
   const small = paren.filter((n) => n >= 1 && n <= 4).length;
   const restarts = paren.filter((n) => n === 1).length;
   return small / paren.length >= 0.9 && restarts >= 2;
 }
 
-export function splitQuestionBlocks(text: string): { num: number; text: string }[] {
+// Subject / section headings printed on papers: "PHYSICS - SECTION A",
+// "CHEMISTRY - SECTION", "SECTION B", "PART - A", "Section-A (Physics)".
+// Upper-case only, so "Section : REPEATERS" in the paper's header (and the
+// word "section" inside a question) never counts.
+const SUBJECTS = ["PHYSICS", "CHEMISTRY", "MATHEMATICS", "MATHS", "BIOLOGY", "BOTANY", "ZOOLOGY"];
+const HEADING_LINE = new RegExp(`^\\s*(?:(?:${SUBJECTS.join("|")})\\b[^\\n]{0,40}|(?:SECTION|PART)\\s*[-–:]?\\s*[A-Z0-9]{0,3}\\b[^\\n]{0,30})$`);
+export function isSectionHeading(line: string): boolean {
+  const t = line.trim();
+  return !!t && t.length <= 60 && t === t.toUpperCase() && HEADING_LINE.test(t) && !/^\(?\d/.test(t) && !/\bEND\b|ALL THE BEST/.test(t);
+}
+
+// "PHYSICS - SECTION A" -> { subject: "Physics", section: "Section A", label: "Physics · Section A" }
+export function sectionInfo(heading: string | null | undefined): { subject: string; section: string; label: string } | null {
+  if (!heading) return null;
+  const t = heading.replace(/\s+/g, " ").trim().toUpperCase();
+  const subj = SUBJECTS.find((x) => new RegExp(`\\b${x}\\b`).test(t));
+  const subject = subj ? (subj === "MATHS" ? "Mathematics" : subj[0] + subj.slice(1).toLowerCase()) : "";
+  const sm = t.match(/\b(SECTION|PART)\s*[-–:]?\s*([A-Z]|\d{1,2}|I{1,3}|IV)?\b/);
+  const section = sm ? `${sm[1][0]}${sm[1].slice(1).toLowerCase()}${sm[2] ? " " + sm[2] : ""}` : "";
+  // a bare "Section" next to a subject adds nothing
+  const sec = section === "Section" || section === "Part" ? "" : section;
+  const label = [subject, sec].filter(Boolean).join(" · ") || heading.trim();
+  return { subject, section: sec, label };
+}
+
+export function splitQuestionBlocks(text: string): { num: number; text: string; section?: string }[] {
   // "." / ")" delimited numbers require a line break before them (running
   // prose has plenty of "2. " and "b) " that aren't question boundaries).
   // "]" is a much rarer marker in this content, so it only needs to be
   // preceded by whitespace — important because OCR'd/copy-pasted text (e.g.
   // from Google Docs) often loses hard line breaks and runs questions
   // together as one paragraph, e.g. "...E of S 21] A vehicle...".
+  // "Q12." / "Q.12" / "Q12)" / "Q12" are always question numbers.
   const re = parenIsOptionStyle(text)
-    ? /(?:^|\n)\s*(\d{1,3})\s*[.]\s+|(?:^|\s)(\d{1,3})\]\s+/g
-    : /(?:^|\n)\s*(\d{1,3})\s*[.)]\s+|(?:^|\s)(\d{1,3})\]\s+/g;
+    ? /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.]\s+|(?:^|\s)(\d{1,3})\]\s+/gi
+    : /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.)]\s+|(?:^|\s)(\d{1,3})\]\s+/gi;
   const raw = Array.from(text.matchAll(re)).map((m) => ({
-    num: parseInt((m[1] ?? m[2]) as string, 10),
+    num: parseInt((m[1] ?? m[2] ?? m[3]) as string, 10),
     index: m.index ?? 0,
     length: m[0].length,
   }));
+  // Section headings, with their position in the text.
+  const heads: { index: number; end: number; text: string }[] = [];
+  {
+    let pos = 0;
+    for (const line of text.split("\n")) {
+      if (isSectionHeading(line)) heads.push({ index: pos, end: pos + line.length, text: line.replace(/\s+/g, " ").trim() });
+      pos += line.length + 1;
+    }
+  }
   // Keep only strictly increasing question numbers — guards against a stray
   // bracketed number (e.g. a "[21]" source citation) being mistaken for a
-  // new question boundary and splitting mid-question.
+  // new question boundary and splitting mid-question. Numbering may restart
+  // at 1 under a new section heading (papers that number each subject 1…45).
   const filtered: typeof raw = [];
   let last = 0;
   for (const m of raw) {
-    if (m.num > last) {
+    const prev = filtered[filtered.length - 1];
+    const restart = m.num === 1 && prev && heads.some((h) => h.index > prev.index && h.index < m.index);
+    if (m.num > last || restart) {
       filtered.push(m);
       last = m.num;
     }
   }
-  const blocks: { num: number; text: string }[] = [];
+  const blocks: { num: number; text: string; section?: string }[] = [];
   for (let i = 0; i < filtered.length; i++) {
     const start = filtered[i].index + filtered[i].length;
-    const end = i + 1 < filtered.length ? filtered[i + 1].index : text.length;
-    blocks.push({ num: filtered[i].num, text: text.slice(start, end).trim() });
+    let end = i + 1 < filtered.length ? filtered[i + 1].index : text.length;
+    // a heading between two questions belongs to neither
+    const h = heads.find((x) => x.index >= start && x.index < end);
+    if (h) end = h.index;
+    let section: string | undefined;
+    for (const x of heads) if (x.index < filtered[i].index) section = x.text;
+    blocks.push({ num: filtered[i].num, text: text.slice(start, end).trim(), section });
   }
   return blocks;
 }
@@ -62,8 +106,12 @@ export function splitQuestionBlocks(text: string): { num: number; text: string }
 // labels like "(a) Darwin's finches" inside the question are not mistaken for
 // options.
 type MarkerSet = { markers: [string, string, string, string]; bare: boolean };
+// Matching is on lower-cased text, so "(A)" / "A)" / "A." are covered too.
 const OPTION_MARKER_SETS: MarkerSet[] = [
   { markers: ["a)", "b)", "c)", "d)"], bare: true },
+  { markers: ["(a)", "(b)", "(c)", "(d)"], bare: false },
+  { markers: ["[a]", "[b]", "[c]", "[d]"], bare: false },
+  { markers: ["a.", "b.", "c.", "d."], bare: true },
   { markers: ["(1)", "(2)", "(3)", "(4)"], bare: false },
   { markers: ["1)", "2)", "3)", "4)"], bare: true },
 ];
@@ -73,7 +121,9 @@ function lastMarker(low: string, marker: string, bare: boolean, before: number):
   let idx = low.lastIndexOf(marker, before);
   while (idx !== -1) {
     const prev = idx > 0 ? low[idx - 1] : "";
-    if (!bare || !/[\w(]/.test(prev)) return idx;
+    const next = low[idx + marker.length] ?? " ";
+    const dotOk = !marker.endsWith(".") || /\s/.test(next);
+    if ((!bare || !/[\w(.]/.test(prev)) && dotOk) return idx;
     idx = idx > 0 ? low.lastIndexOf(marker, idx - 1) : -1;
   }
   return -1;
@@ -94,12 +144,23 @@ const maskImages = (s: string) => s.replace(IMAGE_TOKEN, (m) => "#".repeat(m.len
 
 export function splitOptions(block: string): { question: string; options: string[] } | null {
   const low = maskImages(block).toLowerCase();
-  let best: { set: MarkerSet; pos: number[] } | null = null;
+  // Labels in print order — allowing the "4) X 3) Y" swap of a 2x2 grid —
+  // beat a scrambled set: "(a) and (b) are correct" written inside options
+  // labelled 1)–4) gives (a)…(d) last occurrences out of order (NEET Q176,
+  // Q108's "(d) → (b) → (e)" chains), and must not win just because it
+  // starts later.
+  const ordered = (pos: number[]) => {
+    const seq = [0, 1, 2, 3].sort((a, b) => pos[a] - pos[b]).join("");
+    return seq === "0123" || seq === "0132";
+  };
+  let best: { set: MarkerSet; pos: number[]; inOrder: boolean } | null = null;
   for (const set of OPTION_MARKER_SETS) {
     const pos = set.markers.map((mk) => lastMarker(low, mk, set.bare, low.length));
     if (pos.some((p) => p === -1)) continue;
     if (new Set(pos).size !== 4) continue;
-    if (!best || Math.min(...pos) > Math.min(...best.pos)) best = { set, pos };
+    const inOrder = ordered(pos);
+    if (!best || (inOrder && !best.inOrder) || (inOrder === best.inOrder && Math.min(...pos) > Math.min(...best.pos)))
+      best = { set, pos, inOrder };
   }
   if (!best) return null;
   const { set, pos } = best;
@@ -139,12 +200,44 @@ export function parseAnswerKey(text: string): Record<number, string> {
     if (ans) map[parseInt(cells[0], 10)] = ans;
   }
 
-  const re = /(\d{1,3})\s*[.)\]]\s*\(?([a-dA-D])\)?(?![a-zA-Z])/g;
+  // "1.c" "1) (a)" "1-A" "Q1: C" "Q.1) b" "Ans 1: b" — number, separator, letter.
+  const re = /(?:^|[^\w])(?:Q\.?\s*|Ans(?:wer)?\.?\s*)?(\d{1,3})\s*[.)\]:\-–]\s*\(?([a-dA-D])\)?(?![a-zA-Z])/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const n = parseInt(m[1], 10);
     if (!map[n]) map[n] = m[2].toLowerCase();
   }
+  // Space only — "1 A", "Q.1 (B)", key grids "1 A    11 C    21 B": a capital
+  // or a bracketed letter, at a line start or after a wide gap, so prose
+  // ("by 2 a factor") never adds answers.
+  const spaced = /(?:^|\n|\t| {2,})(?:Q\.?\s*|Ans(?:wer)?\.?\s*)?(\d{1,3})\s+(?:\(([a-dA-D])\)|([A-D]))(?=[ \t]|$|\n)/gim;
+  while ((m = spaced.exec(text))) {
+    const n = parseInt(m[1], 10);
+    if (!map[n]) map[n] = (m[2] || m[3]).toLowerCase();
+  }
+  // Two-row tables: a row of question numbers, then a row of answers
+  // ("Q 1 2 3 4" / "Ans A C B D", or the same with 1-4).
+  const rows = text.split(/\r?\n/).map((l) => l.trim().split(/\s+/).filter(Boolean));
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const nums = rows[i].filter((t, k) => !(k === 0 && /^(q|q\.?\s*no\.?|qno|question|s\.?\s*no\.?)$/i.test(t)));
+    const ans = rows[i + 1].filter((t, k) => !(k === 0 && /^(ans|answer|key|ans\.)$/i.test(t)));
+    if (nums.length < 3 || nums.length !== ans.length || !nums.every((t) => /^\d{1,3}$/.test(t))) continue;
+    if (!ans.every((t) => /^\(?([a-dA-D]|[1-4])\)?$/.test(t))) continue;
+    nums.forEach((t, k) => {
+      const v = toLetter(ans[k]);
+      if (v && !map[+t]) map[+t] = v;
+    });
+  }
+
+  // Several answers per line, given as option numbers: "1) 4 2) 3 3) 2 …"
+  // (Scholar Spectra key sheets). Only trusted when it reads like a key —
+  // many hits in a row — so a stray "2) 3" in prose can't add answers.
+  const inline = Array.from(text.matchAll(/(?:^|\s)(\d{1,3})\s*[.)\]:]\s*\(?([1-4])\)?(?=\s|$)/g));
+  if (inline.length >= 5)
+    for (const m of inline) {
+      const n = parseInt(m[1], 10);
+      if (!map[n]) map[n] = LETTERS[parseInt(m[2], 10) - 1];
+    }
 
   for (const line of text.split(/\r?\n/)) {
     const nm = line.match(/^\s*(?:q\.?\s*)?(\d{1,3})\s*(?:[.)\]:\-]\s*|\s+)\(?([1-4])\)?\s*$/i);
@@ -154,6 +247,26 @@ export function parseAnswerKey(text: string): Record<number, string> {
     }
   }
   return map;
+}
+
+// Answer key split by the same section headings as the paper — for papers
+// whose numbering restarts in each section (each part keyed 1…N). One map
+// per heading, in order; a key without headings gives a single map.
+export function parseAnswerKeySections(text: string): Record<number, string>[] {
+  const parts: string[] = [];
+  let cur: string[] = [];
+  let seenHeading = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (isSectionHeading(line)) {
+      if (seenHeading || cur.some((l) => l.trim())) parts.push(cur.join("\n"));
+      cur = [];
+      seenHeading = true;
+      continue;
+    }
+    cur.push(line);
+  }
+  parts.push(cur.join("\n"));
+  return parts.map(parseAnswerKey).filter((m) => Object.keys(m).length);
 }
 
 // Numerical answers from a spreadsheet key: rows whose answer is a number and

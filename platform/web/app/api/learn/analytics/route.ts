@@ -1,28 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
-import { resolveBoardSubjects } from "@/lib/legacyBoard";
+import { pctOf, scoresByTest } from "@/lib/studentScores";
+import { sectionInfo } from "@/lib/questionImport";
 import { sessionFromReq } from "@/lib/server-session";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-// Advanced per-student analytics — the old /api/analytics only ever returned
-// a flat list of test results (score, %, date). This adds the breakdown a
-// student actually needs to know WHAT to study next: accuracy by subject
-// (resolved via the board-service, same mechanism as the Question Bank's
-// chapter display — see lib/legacyBoard.ts's resolveBoardSubjects) and by
-// question type, plus a score trend and a couple of derived
-// strengths/weaknesses. Still built entirely from userentityattempts +
-// userquestionattempts, same as before — no new tracking.
+// The student's own analytics ("My Analytics"): every test taken with score,
+// % and rank; a % marks trend with the class average and highest per test
+// (overall and per subject, for the graph's subject filter); accuracy by
+// subject (the test's sections, grouped by subject) and by question type.
+// Built from userentityattempts + userquestionattempts — no new tracking.
 
-function marksMap(test: any): Record<string, { positive: number; negative: number }> {
-  const m: Record<string, { positive: number; negative: number }> = {};
-  for (const md of test?.metadata || []) {
-    if (md?.marks) Object.assign(m, md.marks);
-  }
-  return m;
-}
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 // Security fix: this originally trusted ?userId=/?orgId= from the query
 // string, so anyone could read another student's full score history and
@@ -50,31 +42,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ results: [], trend: [], subjects: [], types: [], summary: null });
 
     const testIds = Array.from(new Set(attempts.map((a) => a.entity?.id).filter(Boolean)));
-    const testOids = testIds
-      .map((id) => {
-        try {
-          return new ObjectId(id);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean) as any[];
-    const tests = await db.collection("tests").find({ _id: { $in: testOids } }).toArray();
-    const testById = new Map((tests as any[]).map((t) => [String(t._id), t]));
-
     const attemptIds = attempts.map((a) => String(a._id));
     const allQAttempts = await db
       .collection("userquestionattempts")
       .find({ attemptId: { $in: attemptIds } })
       .toArray();
-    const qAttemptsByAttempt = new Map<string, any[]>();
-    for (const qa of allQAttempts as any[]) {
-      const arr = qAttemptsByAttempt.get(qa.attemptId) || [];
-      arr.push(qa);
-      qAttemptsByAttempt.set(qa.attemptId, arr);
-    }
 
-    // Look up type/boardIds for every distinct question answered, across
+    // Look up the type of every distinct question answered, across
     // both the published (questions) and draft (cmdsquestions) collections —
     // an attempted test's questions are always published, but this stays
     // robust if a question is later unpublished.
@@ -89,95 +63,98 @@ export async function GET(req: NextRequest) {
       })
       .filter(Boolean) as any[];
     const [pubQs, draftQs] = await Promise.all([
-      db.collection("questions").find({ _id: { $in: qOids } }).project({ type: 1, boardIds: 1 }).toArray(),
-      db.collection("cmdsquestions").find({ _id: { $in: qOids } }).project({ type: 1, boardIds: 1 }).toArray(),
+      db.collection("questions").find({ _id: { $in: qOids } }).project({ type: 1 }).toArray(),
+      db.collection("cmdsquestions").find({ _id: { $in: qOids } }).project({ type: 1 }).toArray(),
     ]);
     const qInfoById = new Map<string, any>();
     for (const q of [...pubQs, ...draftQs] as any[]) qInfoById.set(String(q._id), q);
 
-    const chapterIds = Array.from(
-      new Set(
-        Array.from(qInfoById.values())
-          .map((q: any) => (Array.isArray(q.boardIds) ? q.boardIds[q.boardIds.length - 1] : null))
-          .filter(Boolean)
-      )
-    ) as string[];
-    const subjectByChapter = await resolveBoardSubjects(orgId, chapterIds);
+    // Scores, ranks and class figures come from lib/studentScores — the
+    // same numbers as the student's result page and the institute's Test
+    // Analytics (best attempt per test; total marks from the test's
+    // sections, so tests without a stored totalMarks no longer show 0%).
+    const scored = await scoresByTest(db, orgId, testIds.map(String));
+    const subjectOf = (name: string) => sectionInfo(name)?.subject || name;
 
     const results: any[] = [];
-    const trend: { date: number; pct: number }[] = [];
-    const subjectAgg = new Map<string, { correct: number; total: number }>();
-    const typeAgg = new Map<string, { correct: number; total: number }>();
+    const trend: any[] = [];
+    const subjectAgg = new Map<string, { correct: number; total: number; score: number; marks: number }>();
     let totalCorrect = 0;
-    let totalJudgeable = 0;
+    let totalJudged = 0;
     let totalAnswered = 0;
-
-    for (const at of attempts) {
-      const attemptId = String(at._id);
-      const test = testById.get(String(at.entity?.id));
-      if (!test) continue;
-      const marks = marksMap(test);
-      const qAttempts = qAttemptsByAttempt.get(attemptId) || [];
-
-      let score = 0;
-      for (const qa of qAttempts as any[]) {
-        totalAnswered++;
-        const qInfo = qInfoById.get(String(qa.qId));
-        const chapterId = qInfo && Array.isArray(qInfo.boardIds) ? qInfo.boardIds[qInfo.boardIds.length - 1] : null;
-        const subject = chapterId ? subjectByChapter[chapterId] : null;
-        const type = qInfo?.type || "UNKNOWN";
-
-        if (!qa.isJudgeable) continue;
-        totalJudgeable++;
-        const verdict = String(qa.isCorrect || "").toUpperCase();
-        const isCorrect = verdict === "CORRECT";
-        if (isCorrect) totalCorrect++;
-        const mk = marks[String(qa.qId)] || { positive: 0, negative: 0 };
-        score += isCorrect ? mk.positive || 0 : verdict === "INCORRECT" ? -(mk.negative || 0) : 0;
-
-        if (subject) {
-          const s = subjectAgg.get(subject) || { correct: 0, total: 0 };
-          s.total++;
-          if (isCorrect) s.correct++;
-          subjectAgg.set(subject, s);
-        }
-        const t = typeAgg.get(type) || { correct: 0, total: 0 };
-        t.total++;
-        if (isCorrect) t.correct++;
-        typeAgg.set(type, t);
+    for (const t of scored) {
+      const me = t.rows.find((r) => r.userId === userId);
+      if (!me) continue;
+      const high = t.rows[0]?.percent ?? 0;
+      // Per subject: this student's %, the class average % and the highest %.
+      const subj: Record<string, { pct: number; avg: number; high: number }> = {};
+      const names = Array.from(new Set(me.summary.sections.map((s) => subjectOf(s.name))));
+      for (const name of names) {
+        const pctFor = (r: (typeof t.rows)[number]) => {
+          let sc = 0, mk = 0;
+          for (const s of r.summary.sections) if (subjectOf(s.name) === name) { sc += s.score; mk += s.totalMarks; }
+          return pctOf(sc, mk);
+        };
+        const all = t.rows.map(pctFor);
+        subj[name] = { pct: pctFor(me), avg: round1(all.reduce((a, b) => a + b, 0) / all.length), high: Math.max(...all) };
       }
-      if (score < 0) score = 0;
-
-      const attemptedAt = Number(at.endTime) || Number(at.timeCreated) || 0;
-      const pct = test.totalMarks ? Math.round((score / test.totalMarks) * 100) : 0;
+      for (const s of me.summary.sections) {
+        const k = subjectOf(s.name);
+        const a = subjectAgg.get(k) || { correct: 0, total: 0, score: 0, marks: 0 };
+        a.correct += s.correct;
+        a.total += s.correct + s.wrong;
+        a.score += s.score;
+        a.marks += s.totalMarks;
+        subjectAgg.set(k, a);
+      }
+      const sm = me.summary;
+      totalCorrect += sm.correct;
+      totalJudged += sm.correct + sm.wrong + sm.partial;
+      totalAnswered += sm.correct + sm.wrong + sm.partial + sm.ungraded;
+      const attemptedAt = me.lastAt || t.date;
       results.push({
-        entityId: String(at.entity?.id),
-        name: test.name || "Test",
-        score,
-        totalMarks: test.totalMarks ?? 0,
+        entityId: t.testId,
+        name: t.name,
+        score: me.score,
+        totalMarks: me.totalMarks,
+        percent: me.percent,
+        rank: me.rank,
+        totalStudents: me.totalStudents,
         attemptedAt,
       });
-      trend.push({ date: attemptedAt, pct });
+      trend.push({ testId: t.testId, name: t.name, date: attemptedAt, pct: me.percent, avg: t.avgPercent, high, subjects: subj });
     }
 
+    trend.sort((a, b) => a.date - b.date);
     results.sort((a, b) => b.attemptedAt - a.attemptedAt);
 
     const subjects = Array.from(subjectAgg.entries())
-      .map(([name, v]) => ({ name, accuracy: v.total ? Math.round((v.correct / v.total) * 100) : 0, total: v.total }))
+      .map(([name, v]) => ({
+        name,
+        accuracy: v.total ? Math.round((v.correct / v.total) * 100) : 0,
+        total: v.total,
+        percent: pctOf(v.score, v.marks),
+      }))
       .sort((a, b) => b.total - a.total);
 
+    // By question type (questions that still exist in the library).
+    const typeAgg = new Map<string, { correct: number; total: number }>();
+    const bestAttemptIds = new Set(scored.flatMap((t) => t.rows.filter((r) => r.userId === userId).map((r) => r.attemptId)));
+    for (const qa of allQAttempts as any[]) {
+      if (!bestAttemptIds.has(String(qa.attemptId)) || !qa.isJudgeable) continue;
+      const type = qInfoById.get(String(qa.qId))?.type;
+      if (!type) continue;
+      const t = typeAgg.get(type) || { correct: 0, total: 0 };
+      t.total++;
+      if (String(qa.isCorrect || "").toUpperCase() === "CORRECT") t.correct++;
+      typeAgg.set(type, t);
+    }
     const types = Array.from(typeAgg.entries())
       .map(([type, v]) => ({ type, accuracy: v.total ? Math.round((v.correct / v.total) * 100) : 0, total: v.total }))
       .sort((a, b) => b.total - a.total);
 
-    const avgScore = results.length
-      ? Math.round(
-          (results.reduce((sum, r) => sum + (r.totalMarks ? (r.score / r.totalMarks) * 100 : 0), 0) /
-            results.length) *
-            10
-        ) / 10
-      : 0;
-    const accuracy = totalJudgeable ? Math.round((totalCorrect / totalJudgeable) * 100) : 0;
+    const avgScore = results.length ? round1(results.reduce((sum, r) => sum + r.percent, 0) / results.length) : 0;
+    const accuracy = totalJudged ? Math.round((totalCorrect / totalJudged) * 100) : 0;
 
     return NextResponse.json({
       results,

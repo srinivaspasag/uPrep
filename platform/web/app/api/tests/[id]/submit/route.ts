@@ -147,6 +147,15 @@ export async function POST(
 
     await post("/analytics/endAttempt", { attemptId });
 
+    // The attempt is finished: drop the saved pause state here rather than
+    // relying on the browser to do it, so Aira (lib/examLock) reopens.
+    try {
+      const db = await getDb();
+      await db.collection("testprogress").deleteOne({ userId, testId: entityId });
+    } catch {
+      // Non-fatal — examLock also ignores progress for a finished attempt.
+    }
+
     // Record that this attempt was taken offline, if so — write-only, best
     // effort, never allowed to affect grading or the response below.
     if (offline) {

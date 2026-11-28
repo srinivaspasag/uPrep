@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { resolveOrgId } from "@/lib/org-scope";
+import { ObjectId } from "mongodb";
+import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
+import { sectionInfo } from "@/lib/questionImport";
+import { resolveBoardNames } from "@/lib/legacyBoard";
 
 export const dynamic = "force-dynamic";
 
@@ -11,14 +14,6 @@ export const dynamic = "force-dynamic";
 // rebuild has no direct test<->program link, so the equivalent scope is
 // "tests attempted by students enrolled in this program" — the same join
 // key programMemberships already establishes everywhere else in this app.
-function marksMap(test: any): Record<string, { positive: number; negative: number }> {
-  const m: Record<string, { positive: number; negative: number }> = {};
-  for (const md of test?.metadata || []) {
-    if (md?.marks) Object.assign(m, md.marks);
-  }
-  return m;
-}
-
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const orgId = await resolveOrgId(req, req.nextUrl.searchParams.get("orgId"));
   const programId = params.id;
@@ -26,123 +21,171 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   try {
     const db = await getDb();
 
-    const students = await db
+    // Center / section filter (legacy's Center-Level and Section-Level
+    // analytics): the program's sections, each under its center.
+    const sectionDocs: any[] = await db
+      .collection("orgsections")
+      .find({ orgId, recordState: "ACTIVE", programId })
+      .project({ name: 1, centerId: 1 })
+      .toArray();
+    const centerIds = Array.from(new Set(sectionDocs.map((s) => s.centerId).filter((c) => c && ObjectId.isValid(c))));
+    const centerDocs: any[] = centerIds.length
+      ? await db.collection("orgcenters").find({ _id: { $in: centerIds.map((c) => new ObjectId(c)) } }).project({ name: 1 }).toArray()
+      : [];
+    const centerName = new Map(centerDocs.map((c) => [String(c._id), c.name || "Center"]));
+    const filters = {
+      centers: centerDocs.map((c) => ({ id: String(c._id), name: c.name || "Center" })),
+      sections: sectionDocs.map((s) => ({
+        id: String(s._id),
+        name: s.name || "Section",
+        centerId: s.centerId || null,
+        centerName: s.centerId ? centerName.get(String(s.centerId)) || null : null,
+      })),
+    };
+    const sectionLabel = new Map(
+      filters.sections.map((s) => [s.id, s.centerName ? `${s.centerName} – ${s.name}` : s.name])
+    );
+    const wantSection = req.nextUrl.searchParams.get("sectionId");
+    const wantCenter = req.nextUrl.searchParams.get("centerId");
+    const allowedSections = wantSection
+      ? new Set([wantSection])
+      : wantCenter
+      ? new Set(filters.sections.filter((s) => String(s.centerId) === wantCenter).map((s) => s.id))
+      : null;
+
+    const memberDocs: any[] = await db
       .collection("orgmembers")
       .find({ orgId, recordState: "ACTIVE", profile: "STUDENT", "programMemberships.programId": programId })
-      .project({ _id: 1 })
+      .project({ _id: 1, programMemberships: 1 })
       .toArray();
-    const studentIds = students.map((s: any) => String(s._id));
+    // Which of this program's sections each student is in.
+    const sectionOf = new Map<string, string | null>();
+    for (const m of memberDocs) {
+      const pm = (m.programMemberships || []).find((x: any) => String(x.programId) === programId);
+      sectionOf.set(String(m._id), pm?.sectionId ? String(pm.sectionId) : null);
+    }
+    const studentIds = memberDocs
+      .map((m) => String(m._id))
+      .filter((id) => !allowedSections || allowedSections.has(String(sectionOf.get(id))));
 
     if (studentIds.length === 0) {
-      return NextResponse.json({ tests: [], studentCount: 0, orgId });
+      return NextResponse.json({ tests: [], students: [], studentCount: 0, filters, orgId });
     }
 
-    const attempts = await db
-      .collection("userentityattempts")
-      .find({ orgId, "entity.type": "TEST", finished: true, userId: { $in: studentIds } })
+    // Tests this program's students attempted, scored for every institute
+    // student (so the per-test rank is the institute rank, matching the Test
+    // Analytics result sheet), then narrowed to this program's students.
+    const testIds = (
+      await db
+        .collection("userentityattempts")
+        .distinct("entity.id", { orgId, "entity.type": "TEST", finished: true, userId: { $in: studentIds } })
+    ).map(String);
+    if (testIds.length === 0) {
+      return NextResponse.json({ tests: [], students: [], studentCount: studentIds.length, filters, orgId });
+    }
+    const enrolled = new Set(studentIds);
+    const scored = (await scoresByTest(db, orgId, testIds))
+      .map((t) => ({ ...t, rows: t.rows.filter((r) => enrolled.has(r.userId)) }))
+      .filter((t) => t.rows.length > 0);
+    const info = await memberInfo(db, orgId, studentIds);
+
+    // Topics (chapters) per subject of each test, from its questions' tags.
+    const testDocs: any[] = await db
+      .collection("tests")
+      .find({ _id: { $in: scored.map((t) => new ObjectId(t.testId)) } })
+      .project({ metadata: 1 })
       .toArray();
-
-    if (attempts.length === 0) {
-      return NextResponse.json({ tests: [], studentCount: studentIds.length, orgId });
-    }
-
-    const byTest = new Map<string, any[]>();
-    for (const a of attempts as any[]) {
-      const tid = String(a.entity.id);
-      if (!byTest.has(tid)) byTest.set(tid, []);
-      byTest.get(tid)!.push(a);
-    }
-
-    const testOids = Array.from(byTest.keys())
-      .filter((id) => ObjectId.isValid(id))
-      .map((id) => new ObjectId(id));
-    const testDocs = await db.collection("tests").find({ _id: { $in: testOids } }).toArray();
-    const testById = new Map(testDocs.map((t: any) => [String(t._id), t]));
-
-    const memberDocs = await db
-      .collection("orgmembers")
-      .find({ _id: { $in: studentIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id)) } })
-      .toArray();
-    const memberById = new Map(
-      (memberDocs as any[]).map((m) => [
-        String(m._id),
-        { name: `${m.firstName || ""} ${m.lastName || ""}`.trim() || m.memberId || "Student", memberId: m.memberId || "" },
-      ])
+    const qIdsOf = (t: any) => (t.metadata || []).flatMap((m: any) => (Array.isArray(m?.qIds) ? m.qIds.map(String) : []));
+    const allQ = Array.from(new Set(testDocs.flatMap(qIdsOf))).filter((id) => ObjectId.isValid(id as string)) as string[];
+    const qBoard: any[] = allQ.length
+      ? await db.collection("questions").find({ _id: { $in: allQ.map((id) => new ObjectId(id)) } }).project({ boardIds: 1 }).toArray()
+      : [];
+    const chapterOfQ = new Map(
+      qBoard.map((q) => [String(q._id), Array.isArray(q.boardIds) && q.boardIds.length ? String(q.boardIds[q.boardIds.length - 1]) : ""])
     );
-
-    // One query for all question attempts across every test's attempts, same
-    // batching approach as the per-test analytics route.
-    const attemptIds = attempts.map((a: any) => String(a._id));
-    const qAttempts = await db
-      .collection("userquestionattempts")
-      .find({ attemptId: { $in: attemptIds } })
-      .toArray();
-    const byAttempt = new Map<string, any[]>();
-    for (const q of qAttempts as any[]) {
-      const key = String(q.attemptId);
-      if (!byAttempt.has(key)) byAttempt.set(key, []);
-      byAttempt.get(key)!.push(q);
+    const chapterNames = await resolveBoardNames(orgId, Array.from(new Set(Array.from(chapterOfQ.values()).filter(Boolean))));
+    const subjectOf = (name: string) => sectionInfo(name)?.subject || name;
+    const topicsByTest = new Map<string, { subject: string; topics: string[] }[]>();
+    for (const t of testDocs) {
+      const bySubject = new Map<string, Set<string>>();
+      for (const m of t.metadata || []) {
+        const subj = subjectOf(m?.name || "Section");
+        const set = bySubject.get(subj) || new Set<string>();
+        for (const q of m?.qIds || []) {
+          const name = chapterNames[chapterOfQ.get(String(q)) || ""];
+          if (name) set.add(name);
+        }
+        bySubject.set(subj, set);
+      }
+      topicsByTest.set(
+        String(t._id),
+        Array.from(bySubject.entries()).map(([subject, set]) => ({ subject, topics: Array.from(set) }))
+      );
     }
 
-    const tests = Array.from(byTest.entries())
-      .map(([testId, testAttempts]) => {
-        const testDoc = testById.get(testId);
-        if (!testDoc) return null;
-        const marks = marksMap(testDoc);
-        const totalMarks =
-          testDoc.totalMarks ?? Object.values(marks).reduce((sum, mk: any) => sum + (mk.positive || 0), 0);
+    const tests = scored.map((t) => {
+      const avg = t.rows.reduce((s, r) => s + r.percent, 0) / t.rows.length;
+      const top = t.rows[0];
+      // Per subject: class average % and highest % on this test.
+      const subjects: Record<string, { avg: number; high: number }> = {};
+      const names = Array.from(new Set(t.rows.flatMap((r) => r.summary.sections.map((x) => subjectOf(x.name)))));
+      for (const name of names) {
+        const pcts = t.rows.map((r) => {
+          let sc = 0, mk = 0;
+          for (const x of r.summary.sections) if (subjectOf(x.name) === name) { sc += x.score; mk += x.totalMarks; }
+          return pctOf(sc, mk);
+        });
+        subjects[name] = { avg: Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10, high: Math.max(...pcts) };
+      }
+      const groups = Array.from(
+        new Set(t.rows.map((r) => sectionLabel.get(String(sectionOf.get(r.userId))) || "").filter(Boolean))
+      );
+      return {
+        highPercent: top ? top.percent : 0,
+        subjects,
+        topics: topicsByTest.get(t.testId) || [],
+        groups,
+        id: t.testId,
+        name: t.name,
+        date: t.date,
+        totalMarks: t.totalMarks,
+        attempts: t.rows.reduce((s, r) => s + r.attempts, 0),
+        students: t.rows.length,
+        avgPercent: Math.round(avg * 10) / 10,
+        topperName: top ? info.get(top.userId)?.name || "Student" : null,
+        topperPercent: top ? top.percent : null,
+      };
+    });
 
-        // Best score per student on this test (same "best attempt wins" rule
-        // the per-test analytics route uses).
-        const bestByUser = new Map<string, number>();
-        for (const at of testAttempts) {
-          const qs = byAttempt.get(String(at._id)) || [];
-          let score = 0;
-          for (const q of qs) {
-            if (!q.isJudgeable) continue;
-            const mk = marks[String(q.qId)] || { positive: 0, negative: 0 };
-            const verdict = String(q.isCorrect || "").toUpperCase();
-            if (verdict === "CORRECT") score += mk.positive || 0;
-            else if (verdict === "INCORRECT") score -= mk.negative || 0;
-          }
-          if (score < 0) score = 0;
-          const uid = String(at.userId);
-          const prev = bestByUser.get(uid);
-          if (prev === undefined || score > prev) bestByUser.set(uid, score);
-        }
-
-        const scores = Array.from(bestByUser.values());
-        const avgScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
-        const avgPercent = totalMarks > 0 ? Math.round((avgScore / totalMarks) * 1000) / 10 : 0;
-
-        let topperUid: string | null = null;
-        let topperScore = -1;
-        for (const [uid, score] of bestByUser.entries()) {
-          if (score > topperScore) {
-            topperScore = score;
-            topperUid = uid;
-          }
-        }
-        const topper = topperUid ? memberById.get(topperUid) : null;
-        const topperPercent = totalMarks > 0 && topperScore >= 0 ? Math.round((topperScore / totalMarks) * 1000) / 10 : 0;
-
-        const lastAt = Math.max(...testAttempts.map((a: any) => Number(a.endTime) || Number(a.timeCreated) || 0));
-
+    // Student-wise scores: every enrolled student, one cell per test
+    // (null = did not take it), ranked by average % over the tests taken.
+    const studentRows = studentIds
+      .map((uid) => {
+        const cells = scored.map((t) => {
+          const r = t.rows.find((x) => x.userId === uid);
+          return r ? { testId: t.testId, score: r.score, percent: r.percent, rank: r.rank, totalStudents: r.totalStudents } : null;
+        });
+        const taken = cells.filter((c): c is NonNullable<typeof c> => c !== null);
         return {
-          id: testId,
-          name: testDoc.name || testDoc.title || "Test",
-          date: lastAt,
-          attempts: testAttempts.length,
-          students: bestByUser.size,
-          avgPercent,
-          topperName: topper?.name || null,
-          topperPercent: topper ? topperPercent : null,
+          userId: uid,
+          name: info.get(uid)?.name || "Student",
+          memberId: info.get(uid)?.memberId || "",
+          scores: cells,
+          testsTaken: taken.length,
+          totalScore: Math.round(taken.reduce((s, c) => s + c.score, 0) * 100) / 100,
+          avgPercent: taken.length ? Math.round((taken.reduce((s, c) => s + c.percent, 0) / taken.length) * 10) / 10 : null,
+          rank: null as number | null,
         };
       })
-      .filter((t): t is NonNullable<typeof t> => t !== null)
-      .sort((a, b) => a.date - b.date);
+      .sort((a, b) => (b.avgPercent ?? -1) - (a.avgPercent ?? -1) || a.name.localeCompare(b.name));
+    let rank = 1;
+    studentRows.forEach((s, i) => {
+      if (s.avgPercent === null) return;
+      if (i > 0 && s.avgPercent !== studentRows[i - 1].avgPercent) rank = i + 1;
+      s.rank = rank;
+    });
 
-    return NextResponse.json({ tests, studentCount: studentIds.length, orgId });
+    return NextResponse.json({ tests, students: studentRows, studentCount: studentIds.length, filters, orgId });
   } catch (e: any) {
     return NextResponse.json({ tests: [], error: e?.message || "Failed to load program analytics" }, { status: 500 });
   }

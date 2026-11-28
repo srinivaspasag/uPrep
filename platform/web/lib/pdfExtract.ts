@@ -101,7 +101,7 @@ export async function extractPdf(buf: Buffer): Promise<{ text: string; images: B
   const OPS = PDFJS.OPS;
   const images: Buffer[] = [];
   const seen = new Map<string, number>(); // same picture reused (e.g. logo on every page)
-  const pageData: { items: any[]; width: number; placed: PlacedImage[] }[] = [];
+  const pageData: { items: any[]; width: number; height: number; placed: PlacedImage[] }[] = [];
   try {
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -144,7 +144,7 @@ export async function extractPdf(buf: Buffer): Promise<{ text: string; images: B
           placed.push({ x, yTop, w, token: IMG_PLACEHOLDER(idx) });
         }
       }
-      pageData.push({ items: tc.items || [], width: viewport.width, placed });
+      pageData.push({ items: tc.items || [], width: viewport.width, height: viewport.height, placed });
       page.cleanup();
     }
   } finally {
@@ -155,7 +155,7 @@ export async function extractPdf(buf: Buffer): Promise<{ text: string; images: B
   const pagesWith = new Map<string, number>();
   for (const p of pageData) for (const t of Array.from(new Set(p.placed.map((x) => x.token)))) pagesWith.set(t, (pagesWith.get(t) || 0) + 1);
   const text = pageData
-    .map((p) => pageText(p.items, p.width, p.placed.filter((x) => (pagesWith.get(x.token) || 0) < 2)))
+    .map((p) => pageText(p.items, p.width, p.placed.filter((x) => (pagesWith.get(x.token) || 0) < 2), p.height))
     .join("\n\n");
   // Pictures above the first question are the paper's letterhead/logo.
   const firstQ = text.search(/(^|\n)\s*1\s*[.\]]\s/);

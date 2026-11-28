@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import MathText from "@/components/MathText";
+import { ReportAnswers, ReportPerformance, ReportSheet } from "@/components/TestReport";
+import type { TestReport } from "@/lib/testReport";
 import { DEFAULT_RETURN, returnLabel, safeReturnPath } from "@/lib/returnTo";
 
 type Question = {
@@ -114,6 +116,11 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [resultTab, setResultTab] = useState<ResultTab>("performance");
   const [review, setReview] = useState<Review | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
+  // Full report (rank, subject/topic level, answers with time and
+  // solutions) — the same one the institute sees. Null until loaded, or when
+  // results are hidden / it can't be built; the simpler views stay as the
+  // fallback.
+  const [report, setReport] = useState<TestReport | null>(null);
 
   // Group the flat question list into subject/board sections, preserving the
   // order the backend returned them in (one metadata section per subject).
@@ -163,14 +170,20 @@ export default function TestPage({ params }: { params: { id: string } }) {
         setQuestions(d.questions || []);
         // Resume a paused attempt if one was saved.
         const prog = p?.progress;
-        if (prog && prog.answers && Object.keys(prog.answers).length >= 0 && prog.remaining > 0) {
+        // A saved attempt whose time has run out (remaining 0) is not a fresh
+        // start: it goes straight back into the attempt with 0 s left, which
+        // submits the saved answers (the remaining === 0 effect below).
+        // Otherwise a student could let the clock hit 0 while away, then
+        // reopen the test and start over with full time.
+        const timeUp = !!prog && !d.alreadyAttempted && typeof prog.remaining === "number" && prog.remaining <= 0;
+        if (prog && prog.answers && (prog.remaining > 0 || timeUp)) {
           setAnswers(prog.answers || {});
           setVisited(prog.visited || {});
           setMarked(prog.marked || {});
           const resumeQId = prog.currentQId || (d.questions || [])[0]?.id || null;
           setCurrentQId(resumeQId);
-          setRemaining(prog.remaining);
-          setResumed(true);
+          setRemaining(Math.max(0, prog.remaining));
+          setResumed(!timeUp);
           setPhase("attempt");
           // Pick up per-question timing where the student left off, rather
           // than losing pre-pause time or crediting it all to one question.
@@ -453,6 +466,10 @@ export default function TestPage({ params }: { params: { id: string } }) {
       .then((d) => setReview(d))
       .catch(() => setReview({ hidden: true }))
       .finally(() => setReviewLoading(false));
+    fetch(`/api/tests/${params.id}/report`)
+      .then((r) => r.json())
+      .then((d) => setReport(d && !d.hidden && !d.error && d.overall ? d : null))
+      .catch(() => setReport(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
@@ -876,6 +893,17 @@ export default function TestPage({ params }: { params: { id: string } }) {
                   )}
                   {test.resultVisibility === "HIDDEN" ? (
                     <p className="py-10 font-semibold text-slate-600">Results will be displayed later</p>
+                  ) : report ? (
+                    <>
+                      {!!result?.failedQIds?.length && (
+                        <p className="mx-auto mb-4 max-w-md rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 ring-1 ring-amber-200">
+                          {result.failedQIds.length} of your answer{result.failedQIds.length === 1 ? "" : "s"} couldn't
+                          be saved due to a connection issue and may be missing from this score. Please contact your
+                          instructor if this looks wrong.
+                        </p>
+                      )}
+                      <ReportPerformance report={report} />
+                    </>
                   ) : result?.graded ? (
                     <>
                       <div className="text-4xl">🎯</div>
@@ -932,13 +960,11 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 </div>
               )}
 
-              {resultTab === "answers" && (
-                <ReviewPanel review={review} loading={reviewLoading} mode="answers" />
-              )}
+              {resultTab === "answers" &&
+                (report ? <ReportAnswers report={report} /> : <ReviewPanel review={review} loading={reviewLoading} mode="answers" />)}
 
-              {resultTab === "sheet" && (
-                <ReviewPanel review={review} loading={reviewLoading} mode="sheet" />
-              )}
+              {resultTab === "sheet" &&
+                (report ? <ReportSheet report={report} /> : <ReviewPanel review={review} loading={reviewLoading} mode="sheet" />)}
 
               <div className="mt-8 flex justify-center gap-3 border-t border-slate-100 pt-6">
                 <Link
