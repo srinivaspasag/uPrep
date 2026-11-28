@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { isAdminProfile } from "@/lib/roles";
+import { isTestPublished, LOCKED_MSG, testLockedFor } from "@/lib/testLock";
 import { normalizeCategoryCode } from "@/lib/testCategories";
 import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
@@ -46,7 +48,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       negative: Object.values(m.marks || {})[0] ? (Object.values(m.marks || {})[0] as any).negative : 1,
     }));
 
+    const published = await isTestPublished(db, id);
     return NextResponse.json({
+      published,
+      lockedForYou: published && !isAdminProfile(session?.profile),
       test: {
         id: String(test._id),
         name: test.name || "",
@@ -96,6 +101,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   const body = (await req.json().catch(() => ({}))) as EditTestBody;
   const orgId = await resolveOrgId(req, body.orgId);
+  if (await testLockedFor(await getDb(), session?.profile, id)) return NextResponse.json({ error: LOCKED_MSG }, { status: 403 });
 
   try {
     const db = await getDb();
