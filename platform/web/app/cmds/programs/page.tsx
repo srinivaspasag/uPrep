@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession, type UprepSession } from "@/lib/session";
+import { isAdminProfile } from "@/lib/roles";
 
 type Program = {
   id: string;
@@ -148,12 +149,14 @@ export default function CmdsProgramsPage() {
                 className="w-56 rounded border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-500"
               />
             )}
-            <button
-              onClick={() => setOpen(true)}
-              className="whitespace-nowrap rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
-            >
-              + Create Program
-            </button>
+            {isAdminProfile(session?.profile) && (
+              <button
+                onClick={() => setOpen(true)}
+                className="whitespace-nowrap rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
+              >
+                + Create Program
+              </button>
+            )}
           </div>
         </div>
 

@@ -614,12 +614,14 @@ function PeopleTab({
     <div>
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold capitalize text-slate-600">{label}</h2>
-        <Link
-          href={`/cmds/tools/people?programId=${encodeURIComponent(programId)}&profile=${profile}`}
-          className="rounded bg-[#e8443b] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#d13a32]"
-        >
-          + Add {profile === "TEACHER" ? "Teachers" : "Students"}
-        </Link>
+        {(getSession()?.profile || "").trim().toUpperCase() === "MANAGER" && (
+          <Link
+            href={`/cmds/tools/people?programId=${encodeURIComponent(programId)}&profile=${profile}`}
+            className="rounded bg-[#e8443b] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#d13a32]"
+          >
+            + Add {profile === "TEACHER" ? "Teachers" : "Students"}
+          </Link>
+        )}
       </div>
       <div className="mt-3 overflow-hidden rounded border border-slate-200">
         <table className="w-full text-sm">
