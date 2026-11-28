@@ -638,9 +638,13 @@ export default function BulkImportQuestionsPage() {
                   )}
                 </>
               )}
-              <div className="mt-1">
-                <PictureButton fieldRef={{ current: null }} value={r.content} onChange={(v) => updateRow(i, { content: v })} />
-              </div>
+              {/* A question that is already a picture from the PDF doesn't
+                  need "Add picture" — it comes back with "Edit as text". */}
+              {!(PICTURE_ONLY.test(r.content) && !editing[`${i}:q`]) && (
+                <div className="mt-1">
+                  <PictureButton fieldRef={{ current: null }} value={r.content} onChange={(v) => updateRow(i, { content: v })} />
+                </div>
+              )}
 
               {r.layout === "numerical" && (
                 <div className="mt-3 flex items-center gap-2 text-sm">
@@ -652,7 +656,10 @@ export default function BulkImportQuestionsPage() {
                     placeholder="e.g. 267"
                   />
                   {!/^-?\d+(\.\d+)?$/.test((r.numericAnswer || "").trim()) && (
-                    <span className="text-xs text-amber-600">Enter the answer — the key file had none for this question.</span>
+                    <span className="text-xs text-amber-600">
+                      Numerical question (no options): type the answer, or add the answer key above
+                      {answerKeyText.trim() ? " — the key had none for this question" : ""}.
+                    </span>
                   )}
                 </div>
               )}
