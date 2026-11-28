@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { hashPassword, generatePassword } from "@/lib/password";
+import { normalizeStudentCategory } from "@/lib/studentCategory";
 import { sessionFromReq } from "@/lib/server-session";
 import { isSuperAdmin } from "@/lib/roles";
 import { resolveAdminProgramScope } from "@/lib/enrollment";
@@ -94,6 +95,7 @@ export async function GET(req: NextRequest) {
       email: m.email || "",
       profile: m.profile || "",
       contactNumber: m.contactNumber || "",
+      category: m.category || "",
       status: m.recordState === "ACTIVE" ? "Active" : "Inactive",
       // Bug found live: there was no UI anywhere to assign a student/teacher
       // to a Program/Center/Section — Add and Edit forms had name/email/role
@@ -176,6 +178,7 @@ type AddBody = {
   // institute can hand out logins without a separate password list.
   passwordIsMemberId?: boolean;
   programMemberships?: Mapping[];
+  category?: string; // students: General / BC / OBC / SC / ST
 };
 
 // Add a member (STUDENT/TEACHER/etc). Writes to orgmembers AND makes the account
@@ -249,6 +252,7 @@ export async function POST(req: NextRequest) {
       email: (b.email || "").trim().toLowerCase(),
       profile,
       contactNumber: (b.contactNumber || "").trim(),
+      ...(normalizeStudentCategory(b.category) ? { category: normalizeStudentCategory(b.category) } : {}),
       authType: "LOCAL",
       passwordHash: await hashPassword(plainPassword),
       recordState: "ACTIVE",
@@ -278,6 +282,7 @@ type EditBody = {
   profile?: string;
   contactNumber?: string;
   programMemberships?: Mapping[];
+  category?: string;
 };
 
 // Confirms the member is inside the caller's org (super admin may reach any org).
@@ -309,6 +314,7 @@ export async function PATCH(req: NextRequest) {
       lastUpdated: now,
     };
     if (b.profile) set.profile = b.profile.toUpperCase();
+    if (b.category !== undefined) set.category = normalizeStudentCategory(b.category) || null;
     // Full replace, not merge — matches how the rest of this app edits list
     // fields (e.g. module contentIds, section courseIds). The picker on the
     // client already shows every current mapping plus lets you add/remove,
