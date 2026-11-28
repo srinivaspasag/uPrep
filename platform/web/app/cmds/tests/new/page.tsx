@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
 import { inferCategory } from "@/lib/testCategories";
+import { PDF_TEST_KEY } from "@/lib/pdfTest";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
@@ -93,7 +94,7 @@ function defaultSection(name: string): TestSection {
   return { id: makeId(), name, typeRows: CORE_TYPES.map((type) => ({ type, count: 0, positive: 0, negative: 0 })) };
 }
 
-type Mode = "manual" | "auto";
+type Mode = "manual" | "auto" | "pdf";
 type Step = "setup" | "types" | "chapters" | "difficulty" | "review" | "pick";
 const STEP_LABEL: Record<Step, string> = {
   setup: "Setup",
@@ -239,6 +240,29 @@ export default function CreateTestPage() {
 
   function goSetupNext() {
     if (setupBlockers.length > 0) return;
+    if (mode === "pdf") {
+      // Faculty-verified question paper: Bulk Import cuts it into exact
+      // pictures with every question ticked; staff untick the ones to leave
+      // out and the test is created from the rest (questions/import ?forTest).
+      sessionStorage.setItem(
+        PDF_TEST_KEY,
+        JSON.stringify({
+          name: name.trim(),
+          code: code.trim(),
+          category,
+          durationMin,
+          password: password.trim(),
+          resultVisibility,
+          enablePartialMarks,
+          enableSectionLocking,
+          autoResumeTest,
+          folderId: folderId || null,
+          backHref,
+        })
+      );
+      router.push("/cmds/questions/import?forTest=1");
+      return;
+    }
     setStep("types");
   }
   function goTypesNext() {
@@ -665,10 +689,25 @@ export default function CreateTestPage() {
             <div className="rounded-xl bg-white p-5 ring-1 ring-black/5">
               <label className="block text-sm font-medium text-slate-700">How do you want to pick the questions?</label>
               <p className="mt-1 text-xs text-slate-400">
-                Both ways use the same Subjects &amp; Types grid and Chapter selection next — this only decides the
-                final step.
+                A question paper becomes the test exactly as printed. Manual and Auto-generate use the Subjects &amp;
+                Types grid and Chapter selection next.
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <label
+                  className={`flex cursor-pointer flex-col gap-2 rounded-lg border-2 p-4 transition ${
+                    mode === "pdf" ? "border-blue-500 bg-blue-50/60 ring-1 ring-blue-200" : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-2xl">📄</span>
+                    <input type="radio" name="mode" checked={mode === "pdf"} onChange={() => setMode("pdf")} className="h-4 w-4 accent-blue-600" />
+                  </div>
+                  <span className="text-sm font-semibold text-slate-800">From a question paper (PDF)</span>
+                  <span className="text-xs text-slate-500">
+                    Upload the faculty-verified PDF (with its answer key and solutions). Every question is ticked — just
+                    untick any you want to leave out.
+                  </span>
+                </label>
                 <label
                   className={`flex cursor-pointer flex-col gap-2 rounded-lg border-2 p-4 transition ${
                     mode === "manual" ? "border-blue-500 bg-blue-50/60 ring-1 ring-blue-200" : "border-slate-200 hover:border-slate-300"
