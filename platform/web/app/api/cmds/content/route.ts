@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { DEFAULT_TEST_CATEGORIES, inferCategory } from "@/lib/testCategories";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
@@ -21,6 +22,7 @@ type ResourceRow = {
   embedUrl?: string | null;
   provider?: string | null;
   count?: number;
+  category?: string | null; // tests: Test Category code (saved, or read from the name)
   hidden?: boolean; // true = invisible on learn/device (students can't see it), org-wide
   visibleProgramIds?: string[]; // non-empty = visible ONLY to these programs' students
   sectionIds?: string[]; // sections this item has been added to
@@ -165,7 +167,13 @@ export async function GET(req: NextRequest) {
     await pull("documents", "DOCUMENT", () => ({}));
     await pull("books", "BOOK", () => ({}));
     await pull("videos", "VIDEO", () => ({}));
-    await pull("tests", "TEST", (d) => ({ count: d.qusCount ?? 0 }));
+    // Test Category: the saved one, else read from the name ("WT-17 …") so
+    // older tests group/filter too (lib/testCategories).
+    const testCats = [
+      ...DEFAULT_TEST_CATEGORIES,
+      ...((await db.collection("testcategories").find({ orgId }).toArray()) as any[]).map((c) => ({ code: c.code, name: c.name })),
+    ];
+    await pull("tests", "TEST", (d) => ({ count: d.qusCount ?? 0, category: d.category || inferCategory(d.name || "", testCats) || null }));
     await pull("modules", "MODULE", (d) => ({
       count: Array.isArray(d.contentIds) ? d.contentIds.length : 0,
     }));
