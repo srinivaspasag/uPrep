@@ -1,4 +1,5 @@
 import { ObjectId, type Db } from "mongodb";
+import { withSubjectNames } from "@/lib/sectionSubject";
 import { isBlank, marksMap, questionMarks } from "@/lib/testScore";
 import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
 import { resolveChapterNames } from "@/lib/legacyBoard";
@@ -108,8 +109,9 @@ function accuracyOf(s: { correct: number; wrong: number; partial: number }) {
 // null when the student has no finished attempt on this test.
 export async function buildTestReport(db: Db, orgId: string, testId: string, userId: string): Promise<TestReport | null> {
   if (!ObjectId.isValid(testId)) return null;
-  const test: any = await db.collection("tests").findOne({ _id: new ObjectId(testId) });
-  if (!test) return null;
+  const rawTest: any = await db.collection("tests").findOne({ _id: new ObjectId(testId) });
+  if (!rawTest) return null;
+  const test: any = await withSubjectNames(db, orgId, rawTest);
 
   const [scored] = await scoresByTest(db, orgId, [testId]);
   const me = scored?.rows.find((r) => r.userId === userId);

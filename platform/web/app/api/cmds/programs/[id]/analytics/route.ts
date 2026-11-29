@@ -5,6 +5,7 @@ import { ObjectId } from "mongodb";
 import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
 import { sectionInfo } from "@/lib/questionImport";
 import { resolveChapterNames } from "@/lib/legacyBoard";
+import { withSubjectNames } from "@/lib/sectionSubject";
 import { marksMap, questionMarks } from "@/lib/testScore";
 
 export const dynamic = "force-dynamic";
@@ -91,11 +92,15 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     const info = await memberInfo(db, orgId, studentIds);
 
     // Topics (chapters) per subject of each test, from its questions' tags.
-    const testDocs: any[] = await db
-      .collection("tests")
-      .find({ _id: { $in: scored.map((t) => new ObjectId(t.testId)) } })
-      .project({ metadata: 1 })
-      .toArray();
+    const testDocs: any[] = await Promise.all(
+      (
+        await db
+          .collection("tests")
+          .find({ _id: { $in: scored.map((t) => new ObjectId(t.testId)) } })
+          .project({ metadata: 1, name: 1 })
+          .toArray()
+      ).map((t) => withSubjectNames(db, orgId, t as any))
+    );
     const qIdsOf = (t: any) => (t.metadata || []).flatMap((m: any) => (Array.isArray(m?.qIds) ? m.qIds.map(String) : []));
     const allQ = Array.from(new Set(testDocs.flatMap(qIdsOf))).filter((id) => ObjectId.isValid(id as string)) as string[];
     const qBoard: any[] = allQ.length
