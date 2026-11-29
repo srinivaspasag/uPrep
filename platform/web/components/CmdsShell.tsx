@@ -20,6 +20,7 @@ const TOOL_LINKS: ToolLink[] = [
   { label: "Schedule a Test", href: "/cmds/tests/schedule" },
   { label: "Test Analytics", href: "/cmds/tests/analytics" },
   { label: "Performance Analysis", href: "/cmds/performance" },
+  { label: "Question Preparation", href: "/cmds/prep" },
   { label: "AI Tutor Review Queue", href: "/cmds/doubts/ai-review" },
   { label: "Subjective Grading", href: "/cmds/tests/grading" },
   { label: "Boards & Courses", href: "/cmds/tools/boards" },

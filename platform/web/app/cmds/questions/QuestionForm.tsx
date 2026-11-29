@@ -133,6 +133,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
       tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
       solution: solution.trim(),
       boardIds,
+      prep: !isEdit ? new URLSearchParams(window.location.search).get("prep") || undefined : undefined,
     };
 
     if (hasOptions(type)) {
@@ -191,7 +192,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
             <span className="font-semibold text-slate-800">UPrep CMDS</span>
           </div>
           <Link href={back} className="text-sm text-blue-600 hover:underline">
-            {back.startsWith("/cmds/tests/") ? "← Back to test" : "← Questions"}
+            {back.startsWith("/cmds/tests/") ? "← Back to test" : back.startsWith("/cmds/prep") ? "← Back to my question work" : "← Questions"}
           </Link>
         </div>
       </header>
