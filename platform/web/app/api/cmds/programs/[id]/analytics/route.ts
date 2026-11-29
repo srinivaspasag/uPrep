@@ -5,6 +5,7 @@ import { ObjectId } from "mongodb";
 import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
 import { sectionInfo } from "@/lib/questionImport";
 import { resolveBoardNames } from "@/lib/legacyBoard";
+import { marksMap, questionMarks } from "@/lib/testScore";
 
 export const dynamic = "force-dynamic";
 
@@ -123,19 +124,77 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       );
     }
 
+    // Per topic (chapter) of each test: every student's % on that topic's
+    // questions (best attempt), for the graph's topic filter.
+    const bestAttemptIds = scored.flatMap((t) => t.rows.map((r) => r.attemptId));
+    const qRows: any[] = bestAttemptIds.length
+      ? await db
+          .collection("userquestionattempts")
+          .find({ attemptId: { $in: bestAttemptIds } })
+          .project({ attemptId: 1, qId: 1, isCorrect: 1, isJudgeable: 1, answerGiven: 1 })
+          .toArray()
+      : [];
+    const rowsOf = new Map<string, Map<string, any>>();
+    for (const r of qRows) {
+      const k = String(r.attemptId);
+      if (!rowsOf.has(k)) rowsOf.set(k, new Map());
+      if (!rowsOf.get(k)!.has(String(r.qId))) rowsOf.get(k)!.set(String(r.qId), r);
+    }
+    const testDocById = new Map(testDocs.map((d) => [String(d._id), d]));
+    const topicStatsOf = (t: (typeof scored)[number]) => {
+      const doc = testDocById.get(t.testId);
+      if (!doc) return {};
+      const mk = marksMap(doc);
+      // topic -> its questions (and subject)
+      const qs = new Map<string, { subject: string; qIds: string[] }>();
+      for (const m of doc.metadata || []) {
+        const subj = subjectOf(m?.name || "Section");
+        for (const q of m?.qIds || []) {
+          const name = chapterNames[chapterOfQ.get(String(q)) || ""];
+          if (!name) continue;
+          const e = qs.get(name) || { subject: subj, qIds: [] };
+          e.qIds.push(String(q));
+          qs.set(name, e);
+        }
+      }
+      const out: Record<string, { subject: string; avg: number; high: number; avgScore: number; totalMarks: number }> = {};
+      for (const [name, e] of Array.from(qs.entries())) {
+        const max = e.qIds.reduce((s, q) => s + (Number(mk[q]?.positive) || 0), 0);
+        if (!max) continue;
+        const scores = t.rows.map((r) => e.qIds.reduce((s, q) => s + questionMarks(rowsOf.get(r.attemptId)?.get(q), mk[q]), 0));
+        const pcts = scores.map((sc) => pctOf(sc, max));
+        out[name] = {
+          subject: e.subject,
+          avg: Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10,
+          high: Math.max(...pcts),
+          avgScore: Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10,
+          totalMarks: max,
+        };
+      }
+      return out;
+    };
+
     const tests = scored.map((t) => {
       const avg = t.rows.reduce((s, r) => s + r.percent, 0) / t.rows.length;
       const top = t.rows[0];
       // Per subject: class average % and highest % on this test.
-      const subjects: Record<string, { avg: number; high: number }> = {};
+      const subjects: Record<string, { avg: number; high: number; avgScore: number; totalMarks: number }> = {};
       const names = Array.from(new Set(t.rows.flatMap((r) => r.summary.sections.map((x) => subjectOf(x.name)))));
       for (const name of names) {
-        const pcts = t.rows.map((r) => {
+        let total = 0;
+        const scores = t.rows.map((r) => {
           let sc = 0, mk = 0;
           for (const x of r.summary.sections) if (subjectOf(x.name) === name) { sc += x.score; mk += x.totalMarks; }
-          return pctOf(sc, mk);
+          total = mk;
+          return sc;
         });
-        subjects[name] = { avg: Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10, high: Math.max(...pcts) };
+        const pcts = scores.map((sc) => pctOf(sc, total));
+        subjects[name] = {
+          avg: Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10,
+          high: Math.max(...pcts),
+          avgScore: Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10,
+          totalMarks: total,
+        };
       }
       const groups = Array.from(
         new Set(t.rows.map((r) => sectionLabel.get(String(sectionOf.get(r.userId))) || "").filter(Boolean))
@@ -144,6 +203,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
         highPercent: top ? top.percent : 0,
         subjects,
         topics: topicsByTest.get(t.testId) || [],
+        topicStats: topicStatsOf(t),
+        avgScore: Math.round((t.rows.reduce((s, r) => s + r.score, 0) / t.rows.length) * 10) / 10,
         groups,
         id: t.testId,
         name: t.name,
