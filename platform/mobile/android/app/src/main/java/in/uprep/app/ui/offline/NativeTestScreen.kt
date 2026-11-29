@@ -193,7 +193,10 @@ private fun RichText(text: String, style: TextStyle = MaterialTheme.typography.b
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "Picture",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth()
+                    // same scale for every picture cut from the paper (a full
+                    // 558pt column at 150 dpi = 1162px fills the width), so a
+                    // short option isn't blown up and a long one isn't shrunk
+                    modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(minOf(1f, bitmap.width / 1162f))
                 )
             } else {
                 Text(

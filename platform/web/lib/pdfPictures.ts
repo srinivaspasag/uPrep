@@ -61,6 +61,7 @@ export type CutQuestion = {
   options: Buffer[] | null; // 4 PNGs, or null when kept inside the stem
   text: string; // the text layer of the region (for answer keys / checks)
   note?: string; // why options were kept inside the question picture
+  subject?: string; // from the paper's subject heading above it ("PHYSICS - SECTION A" → Physics)
 };
 export type CutResult = {
   questions: CutQuestion[];
@@ -602,7 +603,9 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
           if (rowsOk && (!run || seq[0].row >= run[0].row)) run = seq;
         }
       }
-      if (!labs.length) return { ok: false, why: "no options printed (numerical-answer question)" };
+      // no label starting a line ("y(1) = 1" inside the question is not an
+      // option label) → no options are printed: a numerical-answer question
+      if (!labs.length || !labs.some((l) => l.lineStart)) return { ok: false, why: "no options printed (numerical-answer question)" };
       if (!run) return { ok: false, why: "option labels 1)–4) not found" };
       if (new Set(run.map((o) => o.l.piece)).size !== 1) return { ok: false, why: "options continue on the next page/column" };
       const pc = pieces[run[0].l.piece];
@@ -837,6 +840,35 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       if (bad) await whole(`auto-check: ${bad}`);
       else questions.push({ num: a.num, stem, options: split.options, text });
     }
+
+    // Subject of each question: the latest subject heading above it in
+    // reading order ("CHEMISTRY - SECTION A", "BOTANY", even a mistyped
+    // "BOTANY - zoology SECTION" → the last subject named wins).
+    const SUBJ: [RegExp, string][] = [[/physics/i, "Physics"], [/chemistry/i, "Chemistry"], [/mathematics|maths/i, "Mathematics"], [/botany/i, "Botany"], [/zoology/i, "Zoology"], [/biology/i, "Biology"]];
+    const subjectIn = (t: string) => {
+      if (!(/\bSECTION\b|\bPART\b/i.test(t) || t.trim().length <= 30)) return "";
+      let best = "", at = -1;
+      for (const [re, name] of SUBJ) {
+        const g = new RegExp(re.source, "gi");
+        let m: RegExpExecArray | null;
+        while ((m = g.exec(t))) if (m.index > at) (at = m.index), (best = name);
+      }
+      return best;
+    };
+    const anchorAt = new Map<Line, number>();
+    anchors.forEach((a) => anchorAt.set(a.line, a.num));
+    const subjectOf = new Map<number, string>();
+    let curSubject = "";
+    for (const f of frames)
+      for (const l of [...f.lines].sort((x, y) => x.top - y.top)) {
+        const num = anchorAt.get(l);
+        if (num !== undefined) subjectOf.set(num, curSubject);
+        else {
+          const s2 = subjectIn(l.text);
+          if (s2) curSubject = s2;
+        }
+      }
+    for (const q of questions) q.subject = subjectOf.get(q.num) || "";
 
     return { questions, missing, pages: pages.length, warnings };
   } finally {
