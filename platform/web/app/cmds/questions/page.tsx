@@ -705,7 +705,7 @@ export default function QuestionBankPage() {
                     href={`/cmds/papers/${t.id}`}
                     className="inline-block rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
                   >
-                    Paper / PDF
+                    Download
                   </Link>
                 </div>
               </div>

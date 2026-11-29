@@ -893,6 +893,16 @@ function RowActions({
               ✎ Edit
             </Link>
           )}
+          {editHref?.startsWith("/cmds/tests/") && (
+            <Link
+              href={editHref.replace(/^\/cmds\/tests\/([^/]+)\/edit$/, "/cmds/papers/$1")}
+              target="_blank"
+              onClick={() => setOpen(false)}
+              className="block w-full px-4 py-2 text-left text-slate-600 hover:bg-slate-50"
+            >
+              ⬇ Download paper / key / solutions
+            </Link>
+          )}
           <button
             onClick={() => {
               setOpen(false);
