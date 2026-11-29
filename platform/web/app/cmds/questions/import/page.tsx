@@ -20,6 +20,7 @@ import {
 } from "@/lib/questionImport";
 import { PDF_TEST_KEY, readPdfTestSettings, type PdfTestSettings } from "@/lib/pdfTest";
 import ChapterSelect, { useChapterSource, useLoadChapters } from "@/components/ChapterSelect";
+import { subjectFromText } from "@/lib/sectionText";
 
 // Bulk-import many single-correct MCQs at once from a pasted question bank +
 // answer key (the common coaching-institute PDF/Word format: "1] question
@@ -434,7 +435,9 @@ export default function BulkImportQuestionsPage() {
             userId: session.id,
             // one section per subject, as headed on the paper (Physics,
             // Chemistry, …); a paper without subject headings → one section
-            sections: sectionsFor(ids, subjOf, subjectName).map((x) => ({ ...x, positive: marks.positive, negative: marks.negative })),
+            // no subject headings and no subject chosen: the test's name
+            // ("DT-44 PHY …") names the section instead of "General"
+            sections: sectionsFor(ids, subjOf, subjectName || subjectFromText(forTest.name)).map((x) => ({ ...x, positive: marks.positive, negative: marks.negative })),
           }),
         }).then((r) => r.json());
         if (t.error || !t.id) throw new Error(t.error || "the test wasn't created");

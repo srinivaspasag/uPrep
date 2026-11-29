@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { withSubjectNames } from "@/lib/sectionSubject";
 import { resolveChapterNames } from "@/lib/legacyBoard";
 
 // One test's analytics (overall, subjects, per-question, result sheet with
@@ -20,6 +21,7 @@ export async function testAnalytics(db: any, orgId: string, testId: string, stud
     let testDoc: any = null;
     if (ObjectId.isValid(testId)) {
       testDoc = await db.collection("tests").findOne({ _id: new ObjectId(testId) });
+      if (testDoc) testDoc = await withSubjectNames(db, orgId, testDoc);
     }
     const marks = marksMap(testDoc);
     const totalMarks =

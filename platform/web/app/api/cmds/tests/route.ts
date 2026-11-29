@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isGenericSection, subjectForQuestions } from "@/lib/sectionSubject";
 import { ObjectId, Long } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { normalizeCategoryCode } from "@/lib/testCategories";
@@ -209,6 +210,15 @@ export async function POST(req: NextRequest) {
         ];
 
   const questionIds = sectionInputs.flatMap((s) => s.questionIds);
+  // A section left as "General" is named after its questions' subject.
+  {
+    const db0 = await getDb();
+    for (const s of sectionInputs)
+      if (isGenericSection(s.name)) {
+        const subj = await subjectForQuestions(db0, orgId, s.questionIds, name);
+        if (subj && !sectionInputs.some((x) => x.name === subj)) s.name = subj;
+      }
+  }
 
   if (!name) return NextResponse.json({ error: "Test name is required" }, { status: 400 });
   if (questionIds.length === 0)

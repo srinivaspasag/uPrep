@@ -1,4 +1,5 @@
 import { ObjectId, type Db } from "mongodb";
+import { withSubjectNames } from "@/lib/sectionSubject";
 import { summarize, type ScoreSummary } from "@/lib/testScore";
 
 // Per-student, per-test best scores for the CMDS student-level analytics
@@ -88,11 +89,15 @@ export async function scoresByTest(db: Db, orgId: string, testIds?: string[]): P
     if (!byTest.has(tid)) byTest.set(tid, []);
     byTest.get(tid)!.push(a);
   }
-  const testDocs: any[] = await db
-    .collection("tests")
-    .find({ _id: { $in: oids(Array.from(byTest.keys())) } })
-    .project({ name: 1, title: 1, metadata: 1, totalMarks: 1 })
-    .toArray();
+  const testDocs: any[] = await Promise.all(
+    (
+      await db
+        .collection("tests")
+        .find({ _id: { $in: oids(Array.from(byTest.keys())) } })
+        .project({ name: 1, title: 1, metadata: 1, totalMarks: 1 })
+        .toArray()
+    ).map((t) => withSubjectNames(db, orgId, t as any))
+  );
   const testById = new Map(testDocs.map((t) => [String(t._id), t]));
 
   const out: TestScores[] = [];

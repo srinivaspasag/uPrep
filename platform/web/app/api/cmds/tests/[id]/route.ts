@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isGenericSection, subjectForQuestions } from "@/lib/sectionSubject";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { isAdminProfile } from "@/lib/roles";
@@ -186,7 +187,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       set.metadata = [
         {
           id: existingSection.id || new ObjectId().toHexString(),
-          name: (body.sectionName || existingSection.name || "General").trim() || "General",
+          name: await (async () => {
+            const n = (body.sectionName || existingSection.name || "General").trim() || "General";
+            if (!isGenericSection(n)) return n;
+            return (await subjectForQuestions(db, orgId, questionIds, String(set.name || existing.name || ""))) || n;
+          })(),
           qusCount: questionIds.length,
           currentQuesCount: 0,
           maxQuestionsToBeAttemptedForBoard: 0,
