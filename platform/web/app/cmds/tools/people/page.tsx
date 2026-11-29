@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { isStudentProfile } from "@/lib/roles";
+import { CATEGORY_LABEL, STUDENT_CATEGORIES } from "@/lib/studentCategory";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession, setSession, setImpersonating, type UprepSession } from "@/lib/session";
 import { isStaff } from "@/lib/roles";
@@ -17,6 +19,7 @@ type Member = {
   email: string;
   profile: string;
   contactNumber: string;
+  category?: string;
   status: string;
   programMemberships?: Mapping[];
   enrolledCourseIds?: string[];
@@ -147,7 +150,7 @@ export default function PeoplePage() {
                 Send Email
               </button>
             )}
-            {profile === "STUDENT" && (
+            {isAdmin && profile === "STUDENT" && (
               <Link
                 href="/cmds/tools/people/bulk"
                 className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
@@ -155,12 +158,16 @@ export default function PeoplePage() {
                 Bulk Upload
               </Link>
             )}
-            <button
-              onClick={() => setAddOpen(true)}
-              className="rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
-            >
-              + Add {profile === "STUDENT" ? "Student" : "Member"}
-            </button>
+            {isAdmin ? (
+              <button
+                onClick={() => setAddOpen(true)}
+                className="rounded bg-[#e8443b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d13a32]"
+              >
+                + Add {profile === "STUDENT" ? "Student" : profile === "TEACHER" ? "Teacher" : "Member"}
+              </button>
+            ) : (
+              <span className="text-xs text-slate-400">Only the institute admin can add or change people.</span>
+            )}
           </div>
         </div>
 
@@ -260,6 +267,7 @@ export default function PeoplePage() {
                 <th className="px-4 py-2 font-medium">Institute ID</th>
                 <th className="px-4 py-2 font-medium">Email</th>
                 <th className="px-4 py-2 font-medium">Contact</th>
+                {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Category</th>}
                 <th className="px-4 py-2 font-medium">Role</th>
                 <th className="px-4 py-2 font-medium">Status</th>
                 <th className="px-4 py-2 font-medium">Actions</th>
@@ -297,6 +305,9 @@ export default function PeoplePage() {
                     <td className="px-4 py-3 text-slate-500">{m.memberId}</td>
                     <td className="px-4 py-3 text-slate-500">{m.email || "—"}</td>
                     <td className="px-4 py-3 text-slate-500">{m.contactNumber || "—"}</td>
+                    {profile === "STUDENT" && (
+                      <td className="px-4 py-3 text-slate-500">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
+                    )}
                     <td className="px-4 py-3">
                       <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-600">
                         {m.profile}
@@ -307,24 +318,32 @@ export default function PeoplePage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-2 text-xs">
-                        <button
-                          onClick={() => setEditing(m)}
-                          className="text-blue-600 hover:underline"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => setResetting(m)}
-                          className="text-amber-600 hover:underline"
-                        >
-                          Reset password
-                        </button>
-                        <button
-                          onClick={() => impersonate(m)}
-                          className="text-purple-600 hover:underline"
-                        >
-                          Login as
-                        </button>
+                        {/* Teachers: view only, plus helping students
+                            (reset password / Login as) — lib/roles */}
+                        {isAdmin && (
+                          <button
+                            onClick={() => setEditing(m)}
+                            className="text-blue-600 hover:underline"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {(isAdmin || isStudentProfile(m.profile)) && (
+                          <button
+                            onClick={() => setResetting(m)}
+                            className="text-amber-600 hover:underline"
+                          >
+                            Reset password
+                          </button>
+                        )}
+                        {(isAdmin || isStudentProfile(m.profile)) && (
+                          <button
+                            onClick={() => impersonate(m)}
+                            className="text-purple-600 hover:underline"
+                          >
+                            Login as
+                          </button>
+                        )}
                         {isAdmin && (
                           <button
                             onClick={() => deactivate(m)}
@@ -669,6 +688,7 @@ function EditMemberModal({
   const [lastName, setLastName] = useState(member.lastName);
   const [email, setEmail] = useState(member.email);
   const [contactNumber, setContactNumber] = useState(member.contactNumber);
+  const [category, setCategory] = useState(member.category || "");
   const [memberProfile, setMemberProfile] = useState(member.profile);
   const [mappings, setMappings] = useState(() =>
     resolveMappingNames(member.programMemberships || [], programs, centers, sections)
@@ -691,6 +711,7 @@ function EditMemberModal({
           email,
           contactNumber,
           profile: memberProfile,
+          category,
           programMemberships: mappings.map(({ programId, centerId, sectionId }) => ({
             programId,
             centerId,
@@ -717,6 +738,7 @@ function EditMemberModal({
           <Field label="First name*" value={firstName} onChange={setFirstName} />
           <Field label="Last name" value={lastName} onChange={setLastName} />
           <Field label="Contact" value={contactNumber} onChange={setContactNumber} />
+          {memberProfile === "STUDENT" && <CategorySelect value={category} onChange={setCategory} />}
           <label className="block text-sm">
             <span className="mb-1 block text-slate-600">Role</span>
             <select
@@ -815,6 +837,7 @@ function AddMemberModal({
   const [memberId, setMemberId] = useState("");
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
+  const [category, setCategory] = useState("");
   const [password, setPassword] = useState("");
   const [mappings, setMappings] = useState<
     (Mapping & { programName: string; centerName: string; sectionName: string })[]
@@ -837,6 +860,7 @@ function AddMemberModal({
           memberId,
           email,
           contactNumber,
+          category,
           profile,
           password,
           programMemberships: mappings.map(({ programId, centerId, sectionId }) => ({
@@ -913,6 +937,7 @@ function AddMemberModal({
           <Field label="Last name" value={lastName} onChange={setLastName} />
           <Field label="Institute ID (auto from name if blank)" value={memberId} onChange={setMemberId} />
           <Field label="Contact" value={contactNumber} onChange={setContactNumber} />
+          {profile === "STUDENT" && <CategorySelect value={category} onChange={setCategory} />}
           <div className="col-span-2">
             <Field label="Email" value={email} onChange={setEmail} />
           </div>
@@ -927,6 +952,12 @@ function AddMemberModal({
         {/* See the Edit modal's matching comment — legacy's real Program/
             Center/Section mapping applies to any profile, not just
             STUDENT/TEACHER. */}
+        {profile === "TEACHER" ? (
+          <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            Teachers can create and edit content, questions and tests, and see test analytics, for all programs.
+            Making content visible to students, and managing people and programs, stays with the institute admin.
+          </p>
+        ) : (
         <div className="mt-3">
           <MappingPicker
             programs={programs}
@@ -937,6 +968,7 @@ function AddMemberModal({
             initialProgramId={initialProgramId}
           />
         </div>
+        )}
         {error && <div className="mt-3 text-sm text-red-600">{error}</div>}
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={onClose} className="rounded px-3 py-1.5 text-sm text-slate-500 hover:bg-slate-100">
@@ -1141,5 +1173,27 @@ function SendEmailModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// Student category (General / BC / OBC / SC / ST) — used for category-wise
+// cut-offs in Performance analysis (lib/studentCategory).
+function CategorySelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-slate-600">Category</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-500"
+      >
+        <option value="">— Not set —</option>
+        {STUDENT_CATEGORIES.map((c) => (
+          <option key={c} value={c}>
+            {CATEGORY_LABEL[c]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

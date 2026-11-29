@@ -32,6 +32,7 @@ type ParsedRow = {
   lastName: string;
   email: string;
   contactNumber: string;
+  category: string;
   centerName: string;
   sectionName: string;
 };
@@ -45,7 +46,7 @@ type RowResult = {
   error?: string;
 };
 
-const TEMPLATE_HEADERS = ["MemberId", "First Name", "Last Name", "Email", "Contact No", "Center", "Section"];
+const TEMPLATE_HEADERS = ["MemberId", "First Name", "Last Name", "Email", "Contact No", "Category", "Center", "Section"];
 
 function normalizeHeader(h: string) {
   return h.toLowerCase().replace(/[^a-z]/g, "");
@@ -61,6 +62,10 @@ const HEADER_ALIASES: Record<string, string> = {
   lastname: "lastName",
   memberlastname: "lastName",
   email: "email",
+  category: "category",
+  caste: "category",
+  community: "category",
+  reservation: "category",
   contactno: "contactNumber",
   contact: "contactNumber",
   contactnumber: "contactNumber",
@@ -204,6 +209,7 @@ export default function BulkUploadStudentsPage() {
         lastName: get("lastName"),
         email: get("email"),
         contactNumber: get("contactNumber"),
+        category: get("category"),
         centerName: get("centerName"),
         sectionName: get("sectionName"),
       };
@@ -261,6 +267,7 @@ export default function BulkUploadStudentsPage() {
             memberId: r.memberId,
             email: r.email,
             contactNumber: r.contactNumber,
+            category: r.category,
             profile: "STUDENT",
             // Bulk uploads: each student's password is their Login ID (MemberId).
             passwordIsMemberId: true,

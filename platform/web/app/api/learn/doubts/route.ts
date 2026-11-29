@@ -3,7 +3,7 @@ import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { sessionFromReq } from "@/lib/server-session";
-import { ensureAiAnswer, type AnswerMode } from "@/lib/aiTutor";
+import { answerWithin, type AnswerMode } from "@/lib/aiTutor";
 import { examLockResponse } from "@/lib/examLock";
 
 export const dynamic = "force-dynamic";
@@ -111,15 +111,13 @@ export async function POST(req: NextRequest) {
       lastUpdated: now,
     });
 
-    // Aira answers every new doubt automatically — awaited so the doubt
-    // already has (or has attempted) an answer by the time the client
-    // navigates to it, rather than showing a blank thread that only fills
-    // in on a later refetch. Never blocks/fails doubt creation itself —
-    // ensureAiAnswer swallows its own errors.
+    // Aira answers every new doubt. Waits up to 8 s (the app gives up on a
+    // request after 10 s); if Aira needs longer the doubt opens anyway with
+    // "Aira is thinking…" and the answer appears when ready.
     const mode = VALID_MODES.includes(b.mode as AnswerMode) ? (b.mode as AnswerMode) : "guided";
-    await ensureAiAnswer(db, _id.toHexString(), mode);
+    const aira = await answerWithin(db, _id.toHexString(), mode, 8000);
 
-    return NextResponse.json({ id: _id.toHexString(), name });
+    return NextResponse.json({ id: _id.toHexString(), name, aira });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed to post doubt" }, { status: 500 });
   }

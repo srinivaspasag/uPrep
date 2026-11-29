@@ -10,7 +10,7 @@ import { resolveBoardNames } from "@/lib/legacyBoard";
 // plain fetch is enough — no SDK dependency needed.
 const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
 const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_URL = process.env.GROQ_URL || "https://api.groq.com/openai/v1/chat/completions"; // override only for local testing
 
 export type AnswerStep = { title: string; body: string };
 export type GuidedAnswer = { steps: AnswerStep[]; confidence: "high" | "low"; reasoning: string };
@@ -46,165 +46,251 @@ export function aiTutorConfigured(): boolean {
   return !!GROQ_API_KEY;
 }
 
-// Grounds the model in the doubt's own tagged chapter (its boardIds) plus a
-// few real questions from that chapter, rather than letting it answer from
-// open-ended recall, and forces a self-reported confidence via tool-use so
-// a shaky answer can be gated behind a teacher review instead of shown
-// outright. See the design note this implements: the AI is always labeled
-// and never a substitute for a human answering — it just answers first.
-async function generateGuidedAnswer(
-  question: string,
-  chapterName: string | null,
-  sampleQuestions: string[],
-  mode: AnswerMode
-): Promise<GuidedAnswer> {
-  const context = chapterName
-    ? `This doubt was asked under the chapter "${chapterName}". Stay within that chapter's syllabus scope.`
-    : "This doubt has no chapter tag — answer only if the topic is unambiguous, otherwise say you're unsure what topic this is.";
-  const examples = sampleQuestions.length
-    ? `For calibration, here are a few real questions already in this chapter's question bank (do not answer these, they're just to show you the chapter's level and style):\n${sampleQuestions
-        .map((q, i) => `${i + 1}. ${q}`)
-        .join("\n")}`
-    : "";
+// Fallback when the main model is rate-limited (separate limits on Groq).
+const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-20b";
+const MAX_PARALLEL = Number(process.env.AIRA_MAX_PARALLEL || 4);
+const DEADLINE_MS = 90_000; // give up on one answer after this long
 
-  const res = await fetch(GROQ_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_API_KEY}` },
-    body: JSON.stringify({
-      model: GROQ_MODEL,
-      max_tokens: 1500,
-      messages: [
-        {
-          role: "system",
-          content:
-            `You are Aira, a tutor answering a single student doubt on a study platform. ${MODE_INSTRUCTIONS[mode]} ` +
-            "Never invent a formula, fact, or numeric result you are not sure of — if you are not confident in " +
-            "the answer, say so plainly and set confidence to \"low\" rather than presenting a guess as fact. " +
-            "$ $ / $$ $$ wrap ONLY the mathematical expression itself — never English words or phrases. Close " +
-            "the $ immediately after the symbols end, before continuing in plain text; never leave a $ open " +
-            "across a parenthetical remark or explanation. Correct: \"the sum is $\\frac{b}{a}$ (since the " +
-            "coefficient of x is $-b$) and the product is $\\frac{c}{a}$.\" Wrong: \"the sum is " +
-            "$\\frac{b}{a}(\\text{since the coefficient of x is} -b)\\text{and the product is}\\frac{c}{a}$.\" " +
-            "Never use \\( \\) or \\[ \\] delimiters, the renderer only recognizes $ and $$.",
-        },
-        { role: "user", content: `${context}\n\n${examples}\n\nStudent's doubt:\n${question}` },
-      ],
-      tools: [
-        {
-          type: "function",
-          function: {
-            name: "provide_answer",
-            description:
-              "Provide a grounded, guided step-by-step answer to the student's doubt with a self-assessed " +
-              "confidence level.",
-            parameters: {
-              type: "object",
-              properties: {
-                steps: {
-                  type: "array",
-                  minItems: 1,
-                  maxItems: 6,
-                  description: "One or more steps, per the instructions above for the requested answer style.",
-                  items: {
-                    type: "object",
-                    properties: {
-                      title: {
-                        type: "string",
-                        description:
-                          "Short label for this step (3-6 words), e.g. \"Set up the equation\" — do NOT prefix " +
-                          "with \"Step 1\" etc, the UI already numbers steps.",
-                      },
-                      body: { type: "string", description: "This step's explanation. Can include LaTeX math." },
-                    },
-                    required: ["title", "body"],
-                  },
-                },
-                confidence: {
-                  type: "string",
-                  enum: ["high", "low"],
-                  description:
-                    "\"high\" only if you are certain the answer is fully correct and directly grounded in the " +
-                    "given chapter context. \"low\" if there is any real doubt, ambiguity in the question, or it " +
-                    "falls outside the given chapter scope — low-confidence answers are held for a teacher to " +
-                    "review before students see them, so default to \"low\" whenever unsure.",
-                },
-                reasoning: { type: "string", description: "One or two sentences on why this confidence level was chosen." },
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+const SYSTEM_RULES =
+  "Never invent a formula, fact, or numeric result you are not sure of — if you are not confident in " +
+  "the answer, say so plainly and set confidence to \"low\" rather than presenting a guess as fact. " +
+  "If the doubt is only a topic name (e.g. \"periodic table\"), give a short helpful overview of the key " +
+  "ideas of that topic instead of refusing. " +
+  "$ $ / $$ $$ wrap ONLY the mathematical expression itself — never English words or phrases. Close " +
+  "the $ immediately after the symbols end, before continuing in plain text; never leave a $ open " +
+  "across a parenthetical remark or explanation. Correct: \"the sum is $\\frac{b}{a}$ (since the " +
+  "coefficient of x is $-b$) and the product is $\\frac{c}{a}$.\" Wrong: \"the sum is " +
+  "$\\frac{b}{a}(\\text{since the coefficient of x is} -b)\\text{and the product is}\\frac{c}{a}$.\" " +
+  "Never use \\( \\) or \\[ \\] delimiters, the renderer only recognizes $ and $$.";
+
+const FOLLOWUP_INSTRUCTIONS =
+  "This is a FOLLOW-UP in an ongoing conversation: answer the student's latest message, using the earlier " +
+  "messages as context (don't repeat what was already explained unless asked). Return exactly one step " +
+  "whose body is the answer — clear and complete, but no longer than needed.";
+
+const ANSWER_TOOL = {
+  type: "function",
+  function: {
+    name: "provide_answer",
+    description: "Provide a grounded answer to the student's doubt with a self-assessed confidence level.",
+    parameters: {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          description: "One or more steps, per the instructions above for the requested answer style.",
+          items: {
+            type: "object",
+            properties: {
+              title: {
+                type: "string",
+                description:
+                  "Short label for this step (3-6 words), e.g. \"Set up the equation\" — do NOT prefix with \"Step 1\" etc, the UI already numbers steps.",
               },
-              required: ["steps", "confidence", "reasoning"],
+              body: { type: "string", description: "This step's explanation. Can include LaTeX math." },
             },
+            required: ["title", "body"],
           },
         },
-      ],
-      tool_choice: { type: "function", function: { name: "provide_answer" } },
-    }),
-  });
-
-  if (!res.ok) throw new Error(`Groq API error (${res.status}): ${(await res.text()).slice(0, 300)}`);
-  const data = await res.json();
-  const call = data.choices?.[0]?.message?.tool_calls?.[0];
-  if (!call) throw new Error("Model did not return a structured answer");
-  const parsed = JSON.parse(call.function.arguments) as GuidedAnswer;
-  if (!Array.isArray(parsed.steps) || parsed.steps.length === 0) throw new Error("Model returned no steps");
-  // The model is told to use $ $/$$ $$ (the only delimiters the app's KaTeX
-  // renderer recognizes) but open-weight models often default to \( \)/\[ \]
-  // regardless of instruction — normalize here rather than trust compliance.
-  const denormalize = (s: string) =>
-    s.replace(/\\\[/g, "$$").replace(/\\\]/g, "$$").replace(/\\\(/g, "$").replace(/\\\)/g, "$");
-  // The model is also told the UI already numbers each step, but it often
-  // prefixes the title with "Step N:" anyway, which would double up against
-  // GuidedAnswer's own "Step N of M —" label — strip that redundant prefix.
-  const stripStepPrefix = (s: string) => s.replace(/^\s*step\s*\d+\s*[:.\-–—]?\s*/i, "");
-  parsed.steps = parsed.steps.map((s) => ({
-    title: stripStepPrefix(denormalize(s.title)),
-    body: denormalize(s.body),
-  }));
-  // Enforced here rather than trusted from the prompt: "detailed"/"short"
-  // must never render as a click-through stepper (the client decides
-  // stepper-vs-single-block purely from steps.length), so collapse to one
-  // step regardless of how many the model actually returned.
-  if (mode !== "guided" && parsed.steps.length > 1) {
-    parsed.steps = [
-      {
-        title: parsed.steps[0].title,
-        body: parsed.steps.map((s) => s.body).join("\n\n"),
+        confidence: {
+          type: "string",
+          enum: ["high", "low"],
+          description:
+            "\"high\" only if you are certain the answer is fully correct. \"low\" if there is any real doubt or ambiguity — low-confidence answers are shown with a warning and sent to a teacher to check.",
+        },
+        reasoning: { type: "string", description: "One or two sentences on why this confidence level was chosen." },
       },
-    ];
+      required: ["steps", "confidence", "reasoning"],
+    },
+  },
+};
+
+// A few Aira requests at a time — a class asking together queues up here
+// instead of all hitting the API at once and all being rate-limited.
+let running = 0;
+const queue: (() => void)[] = [];
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (running >= MAX_PARALLEL) await new Promise<void>((r) => queue.push(r));
+  running++;
+  try {
+    return await fn();
+  } finally {
+    running--;
+    queue.shift()?.();
   }
-  return parsed;
 }
 
-// Generates and stores Aira's answer for a given doubt, idempotently (a
-// second call for the same doubt reuses whatever's already there instead of
-// spawning a duplicate). Never throws — a Groq hiccup never blocks the
-// doubt itself from being posted — but DOES log the real failure (was
-// previously swallowed with no trace at all, which made a genuine API
-// failure indistinguishable from a deliberate low-confidence hold: both
-// left the doubt with no visible AI answer and the exact same "wasn't
-// confident enough" message client-side). Returns whether an answer now
-// exists, so callers can tell "worked" from "silently didn't" and offer a
-// retry instead of a misleading confidence explanation.
-export async function ensureAiAnswer(db: Db, doubtId: string, mode: AnswerMode = "guided"): Promise<boolean> {
-  if (!GROQ_API_KEY) return false;
-  try {
-    const existing = await db
-      .collection("comments")
-      .findOne({ entityId: doubtId, entityType: "DISCUSSION", userId: "ai-tutor", recordState: "ACTIVE" });
-    if (existing) return true;
+// How long Groq says to wait: retry-after (seconds) or reset-tokens ("577ms", "7.6s", "1m2s").
+function waitFor(res: Response): number {
+  const ra = Number(res.headers.get("retry-after"));
+  if (ra > 0) return ra * 1000;
+  const t = res.headers.get("x-ratelimit-reset-tokens") || res.headers.get("x-ratelimit-reset-requests") || "";
+  let ms = 0;
+  for (const [, n, u] of Array.from(t.matchAll(/([\d.]+)(ms|s|m|h)/g))) ms += Number(n) * ({ ms: 1, s: 1000, m: 60000, h: 3600000 } as any)[u];
+  return ms || 3000;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-    const doubt: any = await db.collection("discussions").findOne({ _id: toId(doubtId) as any });
+// (function replacements: in a replacement string "$$" means a single "$")
+const denormalize = (s: string) =>
+  s.replace(/\\\[/g, () => "$$").replace(/\\\]/g, () => "$$").replace(/\\\(/g, () => "$").replace(/\\\)/g, () => "$");
+const stripStepPrefix = (s: string) => s.replace(/^\s*step\s*\d+\s*[:.\-–—]?\s*/i, "");
+const plainAnswer = (text: string): GuidedAnswer => ({
+  steps: [{ title: "Answer", body: text.trim() }],
+  confidence: "low",
+  reasoning: "Plain reply (not in the structured format).",
+});
+
+// One answer from the model. Waits and retries when rate-limited (as Groq
+// tells us to), switches to the fallback model if the main one stays busy,
+// and accepts a plain-text reply instead of failing when the model doesn't
+// use the answer format.
+async function callModel(messages: ChatMessage[]): Promise<GuidedAnswer & { model: string }> {
+  const started = Date.now();
+  let limited = 0;
+  let lastErr = "";
+  for (let attempt = 1; Date.now() - started < DEADLINE_MS && attempt <= 8; attempt++) {
+    const model = limited >= 2 && GROQ_FALLBACK_MODEL ? GROQ_FALLBACK_MODEL : GROQ_MODEL;
+    let res: Response;
+    try {
+      res = await fetch(GROQ_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_API_KEY}` },
+        signal: AbortSignal.timeout(60_000),
+        body: JSON.stringify({
+          model,
+          max_tokens: 1500,
+          ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+          messages,
+          tools: [ANSWER_TOOL],
+          tool_choice: { type: "function", function: { name: "provide_answer" } },
+        }),
+      });
+    } catch (e: any) {
+      lastErr = `network: ${e?.message || e}`;
+      await sleep(2000);
+      continue;
+    }
+    if (res.status === 429) {
+      limited++;
+      const ms = Math.min(waitFor(res), 20_000);
+      lastErr = `rate limited (${model}), waited ${ms}ms`;
+      console.warn(`[aiTutor] ${lastErr}`);
+      await sleep(ms + 250);
+      continue;
+    }
+    if (res.status >= 500) {
+      lastErr = `Groq ${res.status}`;
+      await sleep(2000);
+      continue;
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      lastErr = `Groq ${res.status}: ${text.slice(0, 200)}`;
+      // "Tool choice is required, but model did not call a tool": the model
+      // wrote a normal reply — use it rather than throwing it away.
+      try {
+        const fg = JSON.parse(text)?.error?.failed_generation;
+        if (typeof fg === "string" && fg.trim().length > 15 && !fg.trim().startsWith("{")) return { ...plainAnswer(denormalize(fg)), model };
+      } catch {}
+      continue; // e.g. arguments that weren't valid JSON — sampling noise, a fresh try works
+    }
+    try {
+      const msg = JSON.parse(text).choices?.[0]?.message;
+      const call = msg?.tool_calls?.[0];
+      if (!call) {
+        if (typeof msg?.content === "string" && msg.content.trim()) return { ...plainAnswer(denormalize(msg.content)), model };
+        lastErr = "no answer in the reply";
+        continue;
+      }
+      const parsed = JSON.parse(call.function.arguments) as GuidedAnswer;
+      if (!Array.isArray(parsed.steps) || !parsed.steps.length) {
+        lastErr = "no steps";
+        continue;
+      }
+      parsed.steps = parsed.steps.map((x) => ({ title: stripStepPrefix(denormalize(String(x.title || ""))), body: denormalize(String(x.body || "")) }));
+      return { ...parsed, confidence: parsed.confidence === "high" ? "high" : "low", model };
+    } catch (e: any) {
+      lastErr = `bad reply: ${e?.message || e}`;
+    }
+  }
+  throw new Error(`Aira gave up: ${lastErr}`);
+}
+
+// The conversation so far, oldest first: the doubt, then every visible
+// reply (Aira's answers, the student's follow-ups, teachers' replies).
+async function thread(db: Db, doubtId: string) {
+  return (await db
+    .collection("comments")
+    .find({ entityId: doubtId, entityType: "DISCUSSION", recordState: "ACTIVE" })
+    .sort({ timeCreated: 1 })
+    .limit(200)
+    .toArray()) as any[];
+}
+
+// Aira owes a reply when it hasn't answered yet, or the student has asked
+// something after its last answer.
+export function needsAiReply(doubt: any, comments: any[]): boolean {
+  let lastAi = -1;
+  let lastStudent = -1;
+  comments.forEach((c, i) => {
+    if (c.userId === "ai-tutor") lastAi = i;
+    else if (c.userId === doubt.userId) lastStudent = i;
+  });
+  return lastAi === -1 || lastStudent > lastAi;
+}
+
+const inflight = new Map<string, Promise<boolean>>();
+export function airaThinking(doubtId: string): boolean {
+  return inflight.has(doubtId);
+}
+
+// Answers the doubt (or the student's latest follow-up) and stores it.
+// Only one run per doubt at a time; never throws (a failure is logged and
+// recorded on the doubt so the page can offer "Try again").
+export function runAira(db: Db, doubtId: string, mode: AnswerMode = "guided"): Promise<boolean> {
+  if (!GROQ_API_KEY) return Promise.resolve(false);
+  const running = inflight.get(doubtId);
+  if (running) return running;
+  const job = withSlot(() => answerNow(db, doubtId, mode)).finally(() => inflight.delete(doubtId));
+  inflight.set(doubtId, job);
+  return job;
+}
+
+// Starts Aira and waits up to `ms` — the app gives up on a request after
+// 10 s, so the request returns in time and the answer, if it takes longer,
+// simply appears on the page when ready.
+export async function answerWithin(db: Db, doubtId: string, mode: AnswerMode, ms = 8000): Promise<"done" | "thinking" | "failed"> {
+  const job = runAira(db, doubtId, mode);
+  const r = await Promise.race([job, sleep(ms).then(() => "thinking" as const)]);
+  return r === "thinking" ? "thinking" : r ? "done" : "failed";
+}
+
+// Kept for older callers: answer and wait for it.
+export async function ensureAiAnswer(db: Db, doubtId: string, mode: AnswerMode = "guided"): Promise<boolean> {
+  return runAira(db, doubtId, mode);
+}
+
+async function answerNow(db: Db, doubtId: string, mode: AnswerMode): Promise<boolean> {
+  const doubts = db.collection("discussions");
+  try {
+    const doubt: any = await doubts.findOne({ _id: toId(doubtId) as any });
     if (!doubt) return false;
+    const comments = await thread(db, doubtId);
+    if (!needsAiReply(doubt, comments)) return true;
+    await doubts.updateOne({ _id: doubt._id }, { $set: { aiState: { state: "thinking", since: Date.now() } } });
 
     const orgId = doubt.contentSrc?.id || DEFAULT_ORG_ID;
     const boardIds: string[] = Array.isArray(doubt.boardIds) ? doubt.boardIds.filter(Boolean) : [];
-
     let chapterName: string | null = null;
+    let sampleQuestions: string[] = [];
     if (boardIds.length) {
       const names = await resolveBoardNames(orgId, boardIds);
       chapterName = names[boardIds[boardIds.length - 1]] || null;
-    }
-
-    let sampleQuestions: string[] = [];
-    if (boardIds.length) {
       const docs = await db
         .collection("questions")
         .find({ boardIds: { $in: boardIds }, "contentSrc.id": orgId, recordState: "ACTIVE" })
@@ -212,38 +298,47 @@ export async function ensureAiAnswer(db: Db, doubtId: string, mode: AnswerMode =
         .toArray();
       sampleQuestions = (docs as any[]).map((q) => stripHtml(q.content)).filter(Boolean);
     }
+    const context = chapterName
+      ? `This doubt was asked under the chapter "${chapterName}". Stay within that chapter's syllabus scope.`
+      : "This doubt has no chapter tag — work out the topic from the question itself.";
+    const examples = sampleQuestions.length
+      ? `For calibration, here are a few real questions already in this chapter's question bank (do not answer these, they're just to show you the chapter's level and style):\n${sampleQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`
+      : "";
 
-    const question = [doubt.name, doubt.content].filter(Boolean).join("\n\n");
-    // Groq occasionally emits a tool call whose arguments aren't valid JSON
-    // (confirmed live: "Failed to parse tool call arguments as JSON", a
-    // 400 from Groq's own side, not a bug in this code) — non-deterministic
-    // sampling noise, not a real content problem, so a fresh attempt almost
-    // always succeeds. Retry a couple of times before actually giving up.
-    let result: GuidedAnswer | null = null;
-    let lastError: unknown = null;
-    for (let attempt = 1; attempt <= 3 && !result; attempt++) {
-      try {
-        result = await generateGuidedAnswer(question, chapterName, sampleQuestions, mode);
-      } catch (e) {
-        lastError = e;
-        console.error(`[aiTutor] generateGuidedAnswer attempt ${attempt} failed`, {
-          doubtId,
-          mode,
-          error: e instanceof Error ? e.message : e,
-        });
-      }
+    const followUp = comments.some((c) => c.userId === "ai-tutor");
+    const useMode: AnswerMode = followUp ? "detailed" : mode;
+    // photos are shown in the chat; the model gets the question text only
+    const noPics = (t: string) => t.replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
+    const cut = (t: string, n: number) => ((t = noPics(t)), t.length > n ? t.slice(0, n) + " …" : t);
+    const messages: ChatMessage[] = [
+      {
+        role: "system",
+        content: `You are Aira, a tutor answering student doubts on a study platform. ${followUp ? FOLLOWUP_INSTRUCTIONS : MODE_INSTRUCTIONS[useMode]} ${SYSTEM_RULES}`,
+      },
+      { role: "user", content: `${context}\n\n${examples}\n\nStudent's doubt:\n${[doubt.name, noPics(String(doubt.content || ""))].filter(Boolean).join("\n\n")}` },
+    ];
+    // the latest exchanges only, so a long conversation stays small
+    for (const c of comments.slice(-10)) {
+      if (c.userId === "ai-tutor") messages.push({ role: "assistant", content: cut(String(c.content || ""), 2500) });
+      else if (c.userId === doubt.userId) messages.push({ role: "user", content: cut(String(c.content || ""), 1500) });
+      else messages.push({ role: "user", content: `(A teacher replied: ${cut(String(c.content || ""), 1500)})` });
     }
-    if (!result) throw lastError instanceof Error ? lastError : new Error("Aira failed after 3 attempts");
+
+    const result = await callModel(messages);
+    if (useMode !== "guided" && result.steps.length > 1) {
+      result.steps = [{ title: result.steps[0].title, body: result.steps.map((x) => x.body).join("\n\n") }];
+    }
     const flattened =
-      mode === "guided" && result.steps.length > 1
-        ? result.steps.map((s, i) => `Step ${i + 1}: ${s.title}\n${s.body}`).join("\n\n")
-        : result.steps.map((s) => s.body).join("\n\n");
+      useMode === "guided" && result.steps.length > 1
+        ? result.steps.map((x, i) => `Step ${i + 1}: ${x.title}\n${x.body}`).join("\n\n")
+        : result.steps.map((x) => x.body).join("\n\n");
 
     const now = Date.now();
-    const _id = new ObjectId();
+    // Not-sure answers are shown with a warning AND still go to the teacher
+    // review queue (status pending_review) for a teacher to confirm.
     const pending = result.confidence !== "high";
-    const doc: Record<string, unknown> = {
-      _id,
+    await db.collection("comments").insertOne({
+      _id: new ObjectId(),
       entityId: doubtId,
       entityType: "DISCUSSION",
       content: flattened,
@@ -252,31 +347,25 @@ export async function ensureAiAnswer(db: Db, doubtId: string, mode: AnswerMode =
       recordState: "ACTIVE",
       timeCreated: now,
       lastUpdated: now,
+      ...(pending ? { status: "pending_review" } : {}),
       aiMeta: {
-        model: GROQ_MODEL,
-        mode,
+        model: result.model,
+        mode: followUp ? "followup" : useMode,
         confidence: result.confidence,
         reasoning: result.reasoning,
         groundedOn: chapterName,
         steps: result.steps,
       },
-    };
-    if (pending) doc.status = "pending_review";
-    await db.collection("comments").insertOne(doc as any);
-
-    // Only bump the visible answer count once the answer is actually
-    // visible — a pending one isn't counted until a teacher approves it.
-    if (!pending) {
-      await db
-        .collection("discussions")
-        .updateOne({ _id: toId(doubtId) as any }, { $inc: { comments: 1 }, $set: { lastUpdated: now } });
-    }
+    } as any);
+    await doubts.updateOne(
+      { _id: doubt._id },
+      { $set: { lastUpdated: now, aiState: { state: "idle", at: now } }, ...(pending ? {} : { $inc: { comments: 1 } }) }
+    );
     return true;
   } catch (e) {
-    // Doesn't throw — the doubt still exists and can be retried later —
-    // but DOES log, so a real Groq failure shows up in `docker logs
-    // uprep-ui-1` instead of vanishing with zero trace.
-    console.error("[aiTutor] ensureAiAnswer failed", { doubtId, mode, error: e instanceof Error ? e.message : e });
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[aiTutor] answer failed", { doubtId, mode, error: msg });
+    await doubts.updateOne({ _id: toId(doubtId) as any }, { $set: { aiState: { state: "failed", at: Date.now(), error: msg.slice(0, 300) } } }).catch(() => {});
     return false;
   }
 }

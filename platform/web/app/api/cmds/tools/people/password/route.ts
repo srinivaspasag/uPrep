@@ -4,7 +4,7 @@ import { getDb } from "@/lib/mongo";
 import { hashPassword, generatePassword } from "@/lib/password";
 import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
-import { isSuperAdmin } from "@/lib/roles";
+import { isAdminProfile, isStudentProfile, isSuperAdmin } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -33,6 +33,9 @@ export async function POST(req: NextRequest) {
     const orgId = await resolveOrgId(req, req.nextUrl.searchParams.get("orgId"));
     if (!superAdmin && member.orgId !== orgId)
       return NextResponse.json({ error: "That member belongs to another institute" }, { status: 403 });
+    // Teachers may help students only — never reset a staff/admin password.
+    if (!isAdminProfile(session?.profile) && !isStudentProfile(member.profile))
+      return NextResponse.json({ error: "Only institute admins can reset a staff member's password." }, { status: 403 });
 
     const password = custom || generatePassword();
     await db

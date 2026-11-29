@@ -44,6 +44,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
   useEffect(() => setBack(backPath()), []);
   const [session, setSession] = useState<UprepSession | null>(null);
   const [content, setContent] = useState("");
+  const [lockedBy, setLockedBy] = useState<string[]>([]);
   const editing = useEditing();
   const [type, setType] = useState<QType>("SCQ");
   const [options, setOptions] = useState<string[]>(["", "", "", ""]);
@@ -97,6 +98,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
         setTags((q.tags || []).join(", "));
         setBoardIds(q.boardIds || []);
         setPublished(!!q.published);
+        setLockedBy(d.lockedForYou ? d.lockedBy || [] : []);
       })
       .catch(() => setError("Failed to load question"))
       .finally(() => setLoading(false));
@@ -131,6 +133,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
       tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
       solution: solution.trim(),
       boardIds,
+      prep: !isEdit ? new URLSearchParams(window.location.search).get("prep") || undefined : undefined,
     };
 
     if (hasOptions(type)) {
@@ -189,7 +192,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
             <span className="font-semibold text-slate-800">UPrep CMDS</span>
           </div>
           <Link href={back} className="text-sm text-blue-600 hover:underline">
-            {back.startsWith("/cmds/tests/") ? "← Back to test" : "← Questions"}
+            {back.startsWith("/cmds/tests/") ? "← Back to test" : back.startsWith("/cmds/prep") ? "← Back to my question work" : "← Questions"}
           </Link>
         </div>
       </header>
@@ -200,7 +203,13 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
           Supports LaTeX — wrap math in <code className="rounded bg-slate-100 px-1">$...$</code> for
           inline or <code className="rounded bg-slate-100 px-1">$$...$$</code> for block.
         </p>
-        {isEdit && published && (
+        {lockedBy.length > 0 && (
+          <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
+            🔒 This question is in a published test ({lockedBy.join(", ")}), so it can only be changed by the institute
+            admin.
+          </p>
+        )}
+        {isEdit && published && lockedBy.length === 0 && (
           <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 ring-1 ring-amber-200">
             This question is published — saving changes updates it immediately for future test attempts. Past
             attempts already graded are not retroactively changed.
@@ -472,13 +481,15 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
           )}
 
           <div className="flex gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving ? "Saving…" : isEdit ? "Save Changes" : "Save Question"}
-            </button>
+            {lockedBy.length === 0 && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? "Saving…" : isEdit ? "Save Changes" : "Save Question"}
+              </button>
+            )}
             <Link
               href={back}
               className="rounded-md border border-slate-300 px-5 py-2.5 text-sm text-slate-600 hover:bg-slate-100"

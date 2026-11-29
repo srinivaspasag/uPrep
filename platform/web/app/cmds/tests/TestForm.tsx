@@ -6,6 +6,8 @@ import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import BoardPicker from "@/components/BoardPicker";
 import MathText from "@/components/MathText";
+import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
+import { inferCategory } from "@/lib/testCategories";
 
 type LibQuestion = {
   id: string;
@@ -33,6 +35,13 @@ export default function TestForm({ testId }: { testId: string }) {
   const [name, setName] = useState("");
   const [sectionName, setSectionName] = useState("General");
   const [durationMin, setDurationMin] = useState(30);
+  const [categories, setCategories] = useTestCategories();
+  const [category, setCategory] = useState("");
+  // no category saved yet (older tests): suggest one from the name
+  const [categoryGuessed, setCategoryGuessed] = useState(false);
+  // published to students → only the admin may change it (lib/testLock)
+  const [lockedForYou, setLockedForYou] = useState(false);
+  const shownCategory = categoryGuessed ? inferCategory(name, categories) : category;
   const [positive, setPositive] = useState(4);
   const [negative, setNegative] = useState(1);
 
@@ -78,6 +87,8 @@ export default function TestForm({ testId }: { testId: string }) {
         return;
       }
       setName(d.test.name || "");
+      setCategory(d.test.category || "");
+      setCategoryGuessed(!d.test.category);
       setDurationMin(d.test.durationMin || 30);
       setPassword(d.test.password || "");
       setResultVisibility(d.test.resultVisibility || "VISIBLE");
@@ -86,6 +97,7 @@ export default function TestForm({ testId }: { testId: string }) {
       setAutoResumeTest(!!d.test.autoResumeTest);
       setFolderId(d.test.folderId || null);
       setQuestionsLocked(!!d.questionsLocked);
+      setLockedForYou(!!d.lockedForYou);
       setAttemptCount(d.attemptCount || 0);
       setMultiSection(!d.singleSection);
       setTestQIds((d.sections || []).flatMap((sec: { questionIds?: string[] }) => sec.questionIds || []));
@@ -174,6 +186,7 @@ export default function TestForm({ testId }: { testId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
+          category: shownCategory,
           durationMin,
           password: password.trim(),
           enablePartialMarks,
@@ -229,12 +242,18 @@ export default function TestForm({ testId }: { testId: string }) {
             target="_blank"
             className="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
           >
-            Paper / PDF
+            ⬇ Download paper / key / solutions
           </Link>
         </div>
         <p className="mt-1 text-slate-500">
           Change this test's settings. It's attemptable and auto-graded in the learn app immediately.
         </p>
+        {lockedForYou && (
+          <div className="mt-4 rounded-md bg-red-50 px-3 py-3 text-sm text-red-700 ring-1 ring-red-200">
+            🔒 This test is published to students, so it can only be changed by the institute admin. You can still
+            view it here.
+          </div>
+        )}
         {questionsLocked && (
           <div className="mt-4 rounded-md bg-amber-50 px-3 py-3 text-sm text-amber-700 ring-1 ring-amber-200">
             {attemptCount} student{attemptCount === 1 ? " has" : "s have"} already completed this test, so its
@@ -258,6 +277,19 @@ export default function TestForm({ testId }: { testId: string }) {
               placeholder="e.g. Physics — Weekly Practice #2"
               className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
+
+            <div className="mt-4">
+              <TestCategoryPicker
+                value={shownCategory}
+                onChange={(c) => {
+                  setCategory(c);
+                  setCategoryGuessed(false);
+                }}
+                categories={categories}
+                onCategoriesChange={setCategories}
+                suggested={categoryGuessed}
+              />
+            </div>
 
             <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
@@ -501,13 +533,15 @@ export default function TestForm({ testId }: { testId: string }) {
           )}
 
           <div className="flex gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving ? "Saving…" : "Save Changes"}
-            </button>
+            {!lockedForYou && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? "Saving…" : "Save Changes"}
+              </button>
+            )}
             <Link
               href={backHref}
               className="rounded-md border border-slate-300 px-5 py-2.5 text-sm text-slate-600 hover:bg-slate-100"

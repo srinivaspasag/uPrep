@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import MathText from "@/components/MathText";
+import PaperScale from "@/components/PaperScale";
 import { DEFAULT_RETURN, returnLabel, safeReturnPath } from "@/lib/returnTo";
 
 type Question = {
@@ -120,6 +121,11 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [resumed, setResumed] = useState(false);
   const [alreadyAttempted, setAlreadyAttempted] = useState(false);
+  // Test password: questions arrive only after the student enters it.
+  const [locked, setLocked] = useState<{ questionCount: number } | null>(null);
+  const [pw, setPw] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resultTab, setResultTab] = useState<ResultTab>("performance");
   const [review, setReview] = useState<Review | null>(null);
@@ -171,6 +177,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
         }
         setTest(d.test);
         setQuestions(d.questions || []);
+        if (d.locked) setLocked({ questionCount: d.questionCount || 0 });
         // Resume a paused attempt if one was saved.
         const prog = p?.progress;
         // Time left comes from the server's deadline; 0 means the time ran
@@ -213,6 +220,32 @@ export default function TestPage({ params }: { params: { id: string } }) {
       .catch(() => setError("Failed to load test"))
       .finally(() => setLoading(false));
   }, [params.id, router]);
+
+  async function unlock() {
+    if (!session || !pw.trim()) return;
+    setUnlocking(true);
+    setPwError("");
+    try {
+      const d = await fetch(`/api/tests/${params.id}?userId=${encodeURIComponent(session.id)}`, {
+        headers: { "x-test-password": pw.trim() },
+      }).then((r) => r.json());
+      if (d.locked) {
+        setPwError("That password isn't right. Check with your teacher and try again.");
+        return;
+      }
+      if (d.error) {
+        setPwError(d.error);
+        return;
+      }
+      setTest(d.test);
+      setQuestions(d.questions || []);
+      setLocked(null);
+    } catch {
+      setPwError("Couldn't check the password — check your internet and try again.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
 
   async function saveProgress(showBusy = false) {
     if (!session || phase !== "attempt" || submittedRef.current) return;
@@ -533,7 +566,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
             <h1 className="mt-3 text-2xl font-semibold text-slate-800">{test.name}</h1>
             {test.code && <p className="mt-1 text-sm text-slate-400">Code: {test.code}</p>}
             <div className="mt-6 grid grid-cols-3 gap-4 text-center">
-              <Stat label="Questions" value={String(questions.length)} />
+              <Stat label="Questions" value={String(locked ? locked.questionCount : questions.length)} />
               <Stat label="Duration" value={`${test.durationMin} min`} />
               <Stat label="Total Marks" value={String(test.totalMarks)} />
             </div>
@@ -549,13 +582,45 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 ))}
               </div>
             )}
-            <button
-              onClick={() => setPhase("instructions")}
-              disabled={questions.length === 0}
-              className="mt-8 w-full rounded-md bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
-            >
-              {questions.length === 0 ? "No questions available" : "Start Test"}
-            </button>
+            {locked ? (
+              <div className="mt-8 rounded-lg bg-amber-50 p-4 ring-1 ring-amber-200">
+                <div className="text-sm font-semibold text-amber-800">🔒 This test needs a password</div>
+                <p className="mt-1 text-sm text-amber-700">
+                  Your teacher will give you the password when the test starts.
+                </p>
+                <form
+                  className="mt-3 flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    unlock();
+                  }}
+                >
+                  <input
+                    value={pw}
+                    onChange={(e) => setPw(e.target.value)}
+                    placeholder="Enter test password"
+                    autoComplete="off"
+                    className="flex-1 rounded-md border border-amber-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={unlocking || !pw.trim()}
+                    className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    {unlocking ? "Checking…" : "Unlock"}
+                  </button>
+                </form>
+                {pwError && <p className="mt-2 text-sm text-red-600">{pwError}</p>}
+              </div>
+            ) : (
+              <button
+                onClick={() => setPhase("instructions")}
+                disabled={questions.length === 0}
+                className="mt-8 w-full rounded-md bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+              >
+                {questions.length === 0 ? "No questions available" : "Start Test"}
+              </button>
+            )}
             <Link href={returnTo} replace className="mt-4 block text-center text-sm text-slate-500 hover:text-blue-600">
               ← {backLabel}
             </Link>
@@ -641,7 +706,8 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 </div>
               )}
 
-              <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5">
+              <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5" data-paper-scope>
+                <PaperScale />
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">
                     Q{(currentMeta?.indexInSection ?? 0) + 1}
@@ -1213,12 +1279,13 @@ function ReviewPanel({
 
   return (
     <div className="space-y-8">
+      <PaperScale />
       {review.sections.map((sec) => (
         <div key={sec.name}>
           <h3 className="mb-3 text-sm font-semibold text-slate-700">{sec.name}</h3>
           <div className="space-y-4">
             {sec.questions.map((q, i) => (
-              <div key={q.id} className="rounded-lg border border-slate-200 p-4 text-left">
+              <div key={q.id} className="rounded-lg border border-slate-200 p-4 text-left" data-paper-scope>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">Q{i + 1}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_CLASS[q.verdict]}`}>

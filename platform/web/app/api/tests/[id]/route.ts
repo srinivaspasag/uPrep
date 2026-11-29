@@ -26,6 +26,7 @@ export async function GET(
     const { test, questions } = await fetchTestPayload(id, orgId, userId);
 
     let resultVisibility = "VISIBLE";
+    let password = "";
     // Legacy allows exactly ONE attempt per test, ever — confirmed in the
     // real backend source (AnalyticsManager.isMultiAttemptAllowed() is
     // hardcoded `return false`). Retaking an already-finished test makes
@@ -39,8 +40,9 @@ export async function GET(
     if (ObjectId.isValid(id)) {
       try {
         const db = await getDb();
-        const testDoc = await db.collection("tests").findOne({ _id: new ObjectId(id) }, { projection: { resultVisibility: 1 } });
+        const testDoc = await db.collection("tests").findOne({ _id: new ObjectId(id) }, { projection: { resultVisibility: 1, password: 1 } });
         if (testDoc?.resultVisibility) resultVisibility = String(testDoc.resultVisibility).toUpperCase();
+        password = String(testDoc?.password || "").trim();
         if (userId) {
           const finished = await db
             .collection("userentityattempts")
@@ -49,6 +51,30 @@ export async function GET(
         }
       } catch {
         /* fall back to VISIBLE / not-attempted if the direct read fails */
+      }
+    }
+
+    // Test password: students can see the test (name, duration, marks)
+    // ahead of time, but its questions are only sent once they enter the
+    // password the teacher announces at the start. A test they've already
+    // started (saved progress) or finished stays open — they unlocked it once.
+    if (password && !alreadyAttempted) {
+      const given = String(req.headers.get("x-test-password") || "").trim();
+      let started = false;
+      try {
+        started = !!(await (await getDb()).collection("testprogress").findOne({ userId, testId: id }, { projection: { _id: 1 } }));
+      } catch {
+        /* treat as not started */
+      }
+      if (!started && given.toLowerCase() !== password.toLowerCase()) {
+        return NextResponse.json({
+          test: { ...test, resultVisibility },
+          questions: [],
+          questionCount: questions.length,
+          locked: true,
+          wrongPassword: !!given,
+          alreadyAttempted,
+        });
       }
     }
 

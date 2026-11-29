@@ -1,65 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { resolveOrgId } from "@/lib/org-scope";
+import { sessionFromReq } from "@/lib/server-session";
+import { canManageContent } from "@/lib/roles";
+import { loadPaper } from "@/lib/testPaper";
 
 export const dynamic = "force-dynamic";
 
-function stripHtml(s: unknown): string {
-  if (typeof s !== "string") return "";
-  return s.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-}
-
-// Returns a test's full paper (questions + answer keys + solutions) for the
-// printable question/solution paper. Reads Mongo directly (content service
-// deliberately strips keys).
-export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const id = params.id;
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid test id" }, { status: 400 });
+// A test's full paper — questions, answer key, solutions — for the
+// printable paper and its PDF / Word / Excel downloads. Reads Mongo
+// directly (the content service deliberately strips keys). Staff only,
+// and only this institute's own tests.
+export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
+  const session = await sessionFromReq(req);
+  if (!canManageContent(session?.profile)) return NextResponse.json({ error: "You don't have access to content management." }, { status: 403 });
+  if (!ObjectId.isValid(params.id)) return NextResponse.json({ error: "Invalid test id" }, { status: 400 });
   try {
     const db = await getDb();
-    const test: any = await db.collection("tests").findOne({ _id: new ObjectId(id) });
-    if (!test) return NextResponse.json({ error: "Test not found" }, { status: 404 });
-
-    const sections: any[] = [];
-    for (const section of test.metadata || []) {
-      const qIds: string[] = section.qIds || [];
-      const oids = qIds.filter((q) => ObjectId.isValid(q)).map((q) => new ObjectId(q));
-      const qDocs: any[] = await db.collection("questions").find({ _id: { $in: oids } }).toArray();
-      const byId = new Map(qDocs.map((q) => [q._id.toString(), q]));
-      const answers: any[] = await db.collection("answers").find({ qId: { $in: qIds } }).toArray();
-      const ansByQ = new Map(answers.map((a) => [a.qId, a.answer || []]));
-
-      const questions = qIds
-        .map((qid) => byId.get(qid))
-        .filter(Boolean)
-        .map((q: any) => {
-          const key: string[] = (ansByQ.get(q._id.toString()) || []).map((x: any) => String(x));
-          const options: string[] = (q.options || []).map((o: string) => stripHtml(o));
-          const answerText = key
-            .map((k) => {
-              const n = Number(k);
-              return Number.isInteger(n) && options[n] !== undefined ? options[n] : k;
-            })
-            .filter(Boolean);
-          return {
-            id: q._id.toString(),
-            content: stripHtml(q.content),
-            type: q.type || "SCQ",
-            options,
-            answerIndices: key,
-            answerText,
-            solution: q.solutionInfo?.explanation || null,
-            difficulty: q.difficulty || null,
-          };
-        });
-
-      sections.push({ name: section.name || "Section", questions });
-    }
-
-    return NextResponse.json({
-      test: { id, name: test.name || "Test", code: test.code || null, totalMarks: test.totalMarks ?? 0 },
-      sections,
-    });
+    const orgId = await resolveOrgId(req, req.nextUrl.searchParams.get("orgId"));
+    const t: any = await db.collection("tests").findOne({ _id: new ObjectId(params.id) }, { projection: { contentSrc: 1, orgId: 1 } });
+    if (!t) return NextResponse.json({ error: "Test not found" }, { status: 404 });
+    const owner = t.contentSrc?.id || t.orgId || "";
+    if (owner && owner !== orgId && !session?.isSuperAdmin) return NextResponse.json({ error: "This test belongs to another institute." }, { status: 403 });
+    const paper = await loadPaper(db, params.id);
+    return paper ? NextResponse.json(paper) : NextResponse.json({ error: "Test not found" }, { status: 404 });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed to load paper" }, { status: 500 });
   }
