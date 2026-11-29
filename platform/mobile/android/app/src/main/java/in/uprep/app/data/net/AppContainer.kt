@@ -29,6 +29,11 @@ class AppContainer(context: Context) {
         // Network interceptor, not application: the Cookie header is only
         // added after application interceptors run (OkHttp's BridgeInterceptor).
         .addNetworkInterceptor(SessionExpiry.interceptor)
+        // photos / voice upload and are read on the server: allow longer than
+        // OkHttp's 10 s default on slow connections
+        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
         .addInterceptor(
             HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC }
         )

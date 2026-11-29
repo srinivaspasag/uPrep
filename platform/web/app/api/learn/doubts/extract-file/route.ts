@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { groqMediaConfigured, readQuestion } from "@/lib/groqMedia";
+import { extractPdf } from "@/lib/pdfExtract";
+import { saveBuffer } from "@/lib/storage";
 import Anthropic from "@anthropic-ai/sdk";
 import mammoth from "mammoth";
 import { sessionFromReq } from "@/lib/server-session";
@@ -107,7 +110,7 @@ export async function POST(req: NextRequest) {
   const examLocked = await examLockResponse(session.id);
   if (examLocked) return examLocked;
 
-  if (!ANTHROPIC_API_KEY) {
+  if (!ANTHROPIC_API_KEY && !groqMediaConfigured()) {
     return NextResponse.json(
       { error: "File upload isn't set up on this server yet — please type your question instead." },
       { status: 503 }
@@ -128,6 +131,24 @@ export async function POST(req: NextRequest) {
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
+
+    // Groq (the same account as Aira) when there's no Anthropic key: photos go
+    // to its picture-reading model; PDF / Word go as their text.
+    if (!ANTHROPIC_API_KEY) {
+      let docText = "";
+      if (kind === "pdf") docText = (await extractPdf(buf)).text;
+      else if (kind === "docx") docText = (await mammoth.extractRawText({ buffer: buf })).value;
+      if (kind !== "image" && !docText.trim()) return NextResponse.json({ error: "Couldn't find any text in that file — try a photo of the question instead." }, { status: 422 });
+      const r = await readQuestion(kind === "image" ? { image: { mime: IMAGE_TYPES[file.type], base64: buf.toString("base64") } } : { text: docText });
+      if (!r.isAppropriate) {
+        console.warn("[doubts/extract-file] rejected", { userId: session.id, kind, reason: r.reason });
+        return NextResponse.json({ error: "This file couldn't be processed. Please upload a study question only." }, { status: 422 });
+      }
+      if (!r.text) return NextResponse.json({ error: "Couldn't find a question in that file — try a clearer one." }, { status: 422 });
+      // keep the photo so it shows in the chat with the question
+      const imageUrl = kind === "image" ? (await saveBuffer(buf, `doubt${file.type === "image/png" ? ".png" : file.type === "image/webp" ? ".webp" : ".jpg"}`, file.type)).url : null;
+      return NextResponse.json({ text: r.text, imageUrl });
+    }
 
     let content: Anthropic.MessageParam["content"];
     if (kind === "image") {
