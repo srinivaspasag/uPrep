@@ -149,10 +149,18 @@ fun VoiceButton(enabled: Boolean, onRecorded: (File) -> Unit, onError: (String) 
 
 private val PIC = Regex("!\\[[^\\]]*]\\((/uploads/[A-Za-z0-9._-]+)\\)")
 
+/** Aira's markdown/LaTeX as readable plain text: "**bold**" → bold text, "$x^2$" → x^2. */
+fun plainAnswer(s: String): String =
+    s.replace(Regex("\\$+([^$]*)\\$+"), "$1")
+        .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+        .replace(Regex("(?m)^#{1,6}\\s+"), "")
+        .replace("\\times", "×").replace("\\cdot", "·").replace("\\rightarrow", "→").replace("\\to", "→")
+        .trim()
+
 /** Text with photos: "…![photo](/uploads/x.jpg)…" → text and the pictures. */
 @Composable
 fun TextWithPhotos(content: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface) {
-    val text = PIC.replace(content, "").replace(Regex("\\$+([^$]*)\\$+"), "$1").trim()
+    val text = plainAnswer(PIC.replace(content, ""))
     if (text.isNotEmpty()) Text(text, color = color)
     PIC.findAll(content).forEach { m ->
         AsyncImage(

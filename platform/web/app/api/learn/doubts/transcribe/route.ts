@@ -20,7 +20,8 @@ export async function POST(req: NextRequest) {
   if (file.size > 10 * 1024 * 1024) return NextResponse.json({ error: "That recording is too long — please keep it under 2 minutes." }, { status: 400 });
   try {
     const text = await transcribe(file);
-    if (!text) return NextResponse.json({ error: "Couldn't hear anything — please try again a little closer to the mic." }, { status: 422 });
+    // silence comes back as "." or "…": nothing was said
+    if (!/[A-Za-z0-9\u0080-\uFFFF]/.test(text.replace(/[.…,!?\s]/g, ""))) return NextResponse.json({ error: "Couldn't hear anything — please try again a little closer to the mic." }, { status: 422 });
     return NextResponse.json({ text });
   } catch (e: any) {
     console.error("[doubts/transcribe] failed", e?.message || e);
