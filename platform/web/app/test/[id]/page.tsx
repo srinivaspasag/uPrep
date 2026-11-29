@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import MathText from "@/components/MathText";
+import PaperScale from "@/components/PaperScale";
 import { DEFAULT_RETURN, returnLabel, safeReturnPath } from "@/lib/returnTo";
 
 type Question = {
@@ -705,7 +706,8 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 </div>
               )}
 
-              <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5">
+              <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5" data-paper-scope>
+                <PaperScale />
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">
                     Q{(currentMeta?.indexInSection ?? 0) + 1}
@@ -1277,12 +1279,13 @@ function ReviewPanel({
 
   return (
     <div className="space-y-8">
+      <PaperScale />
       {review.sections.map((sec) => (
         <div key={sec.name}>
           <h3 className="mb-3 text-sm font-semibold text-slate-700">{sec.name}</h3>
           <div className="space-y-4">
             {sec.questions.map((q, i) => (
-              <div key={q.id} className="rounded-lg border border-slate-200 p-4 text-left">
+              <div key={q.id} className="rounded-lg border border-slate-200 p-4 text-left" data-paper-scope>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">Q{i + 1}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_CLASS[q.verdict]}`}>

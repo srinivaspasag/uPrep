@@ -39,10 +39,23 @@ type ParsedRow = {
   // picture, "numerical" = no options (numerical-answer question).
   layout?: "options" | "whole" | "numerical";
   numericAnswer?: string; // numerical-answer questions: the correct value
+  subject?: string; // from the paper's subject heading (PHYSICS / CHEMISTRY / …)
 };
 
+// Consecutive questions with the same subject heading become one section.
+function sectionsFor(ids: string[], subjects: string[], fallback: string) {
+  if (!subjects.some(Boolean)) return [{ name: fallback || "General", questionIds: ids }];
+  const out: { name: string; questionIds: string[] }[] = [];
+  ids.forEach((id, i) => {
+    const name = subjects[i] || out[out.length - 1]?.name || fallback || "General";
+    if (out.length && out[out.length - 1].name === name) out[out.length - 1].questionIds.push(id);
+    else out.push({ name, questionIds: [id] });
+  });
+  return out;
+}
+
 // From POST /api/cmds/questions/cut (lib/pdfPictures).
-type PicQuestion = { num: number; content: string; options: string[] | null; layout: "options" | "whole" | "numerical"; note: string };
+type PicQuestion = { num: number; content: string; options: string[] | null; layout: "options" | "whole" | "numerical"; note: string; subject?: string };
 type PicSolution = { num: number; content: string; key: string };
 
 export default function BulkImportQuestionsPage() {
@@ -201,6 +214,7 @@ export default function BulkImportQuestionsPage() {
             parseOk: true,
             raw: "",
             layout: q.layout,
+            subject: q.subject || "",
           };
         })
       );
@@ -250,6 +264,7 @@ export default function BulkImportQuestionsPage() {
     let done = 0;
     const errors: string[] = [];
     const ids: string[] = [];
+    const subjOf: string[] = []; // subject of each imported question, in order
     const todo = forTest ? rows.filter((r) => !excluded.has(r.num)) : rows;
     for (const r of todo) {
       const correctIdx = LETTERS.indexOf(r.correctLetter.toLowerCase());
@@ -271,6 +286,7 @@ export default function BulkImportQuestionsPage() {
               solution: r.solution.trim() || undefined,
               difficulty,
               boardIds: boardIds.length ? boardIds : undefined,
+              subject: r.subject || subjectName || undefined,
               prep: prepRef || undefined,
             }),
           });
@@ -278,7 +294,7 @@ export default function BulkImportQuestionsPage() {
           if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
           else {
             done++;
-            if (d.id) ids.push(d.id);
+            if (d.id) (ids.push(d.id), subjOf.push(r.subject || ""));
           }
         } catch {
           errors.push(`Q${r.num}: network error`);
@@ -310,6 +326,7 @@ export default function BulkImportQuestionsPage() {
             solution: r.solution.trim() || undefined,
             difficulty,
             boardIds: boardIds.length ? boardIds : undefined,
+            subject: r.subject || subjectName || undefined,
             prep: prepRef || undefined,
           }),
         });
@@ -317,7 +334,7 @@ export default function BulkImportQuestionsPage() {
         if (!res.ok || d.error) errors.push(`Q${r.num}: ${d.error || "failed"}`);
         else {
           done++;
-          if (d.id) ids.push(d.id);
+          if (d.id) (ids.push(d.id), subjOf.push(r.subject || ""));
         }
       } catch {
         errors.push(`Q${r.num}: network error`);
@@ -348,7 +365,9 @@ export default function BulkImportQuestionsPage() {
             autoResumeTest: forTest.autoResumeTest,
             folderId: forTest.folderId || undefined,
             userId: session.id,
-            sections: [{ name: subjectName || "General", positive: marks.positive, negative: marks.negative, questionIds: ids }],
+            // one section per subject, as headed on the paper (Physics,
+            // Chemistry, …); a paper without subject headings → one section
+            sections: sectionsFor(ids, subjOf, subjectName).map((x) => ({ ...x, positive: marks.positive, negative: marks.negative })),
           }),
         }).then((r) => r.json());
         if (t.error || !t.id) throw new Error(t.error || "the test wasn't created");
@@ -593,6 +612,18 @@ export default function BulkImportQuestionsPage() {
               <span className="font-medium text-slate-700">
                 {rows.length - rows.filter((r) => excluded.has(r.num)).length} of {rows.length} questions ticked for the test
               </span>
+              {rows.some((r) => r.subject) && (
+                <span className="text-slate-500" data-testid="section-preview">
+                  Sections:{" "}
+                  {sectionsFor(
+                    rows.filter((r) => !excluded.has(r.num)).map((r) => String(r.num)),
+                    rows.filter((r) => !excluded.has(r.num)).map((r) => r.subject || ""),
+                    subjectName
+                  )
+                    .map((x) => `${x.name} ${x.questionIds.length}`)
+                    .join(" · ")}
+                </span>
+              )}
               <button onClick={() => setExcluded(new Set())} className="text-blue-600 hover:underline">
                 Tick all
               </button>
