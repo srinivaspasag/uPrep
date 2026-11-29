@@ -32,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Row
 import `in`.uprep.app.data.api.DoubtSummary
 import `in`.uprep.app.ui.common.relativeTime
 
@@ -47,6 +49,7 @@ fun DoubtsListScreen(
     var showNewDoubt by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
     var newContent by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -88,7 +91,7 @@ fun DoubtsListScreen(
                         value = newTitle,
                         onValueChange = { newTitle = it },
                         label = { Text("Your question") },
-                        singleLine = true,
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -97,6 +100,30 @@ fun DoubtsListScreen(
                         label = { Text("Details (optional)") },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     )
+                    // Ask by photo (the question is read from it) or by voice
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        PhotoButton(enabled = !state.creating && !state.transcribing) { uri ->
+                            viewModel.askWithPhoto(photoPart(context, uri)) { id ->
+                                showNewDoubt = false
+                                newTitle = ""
+                                newContent = ""
+                                onOpenDoubt(id)
+                            }
+                        }
+                        VoiceButton(
+                            enabled = !state.creating && !state.transcribing,
+                            onRecorded = { f -> viewModel.transcribe(f) { t -> newTitle = (newTitle.trim() + " " + t).trim() } },
+                            onError = { viewModel.showError(it) }
+                        )
+                        Text(
+                            when {
+                                state.transcribing -> "Writing out what you said…"
+                                state.creating -> "Reading your question…"
+                                else -> "Photo or voice"
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     state.createError?.let {
                         Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                     }
@@ -126,7 +153,7 @@ fun DoubtsListScreen(
 private fun DoubtCard(doubt: DoubtSummary, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(16.dp)) {
-            Text(doubt.name, style = MaterialTheme.typography.titleMedium)
+            Text(doubt.name.replace(Regex("\\$+([^$]*)\\$+"), "$1"), style = MaterialTheme.typography.titleMedium, maxLines = 2)
             doubt.subject?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }

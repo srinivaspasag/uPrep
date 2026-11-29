@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import `in`.uprep.app.data.api.DoubtAnswer
 import `in`.uprep.app.ui.common.relativeTime
@@ -43,6 +44,8 @@ import `in`.uprep.app.ui.common.relativeTime
 fun DoubtDetailScreen(viewModel: DoubtDetailViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsState()
     var reply by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val busy = state.sending || state.working != null
 
     Scaffold(
         topBar = {
@@ -58,18 +61,30 @@ fun DoubtDetailScreen(viewModel: DoubtDetailViewModel, onBack: () -> Unit) {
             )
         },
         bottomBar = {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = reply,
-                    onValueChange = { reply = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Write a reply...") }
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    enabled = reply.isNotBlank() && !state.sending,
-                    onClick = { viewModel.sendAnswer(reply); reply = "" }
-                ) { Text("Send") }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                (state.working ?: state.notice)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = if (state.working != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // follow-up by photo or voice
+                    PhotoButton(enabled = !busy) { uri -> viewModel.sendPhoto(photoPart(context, uri), reply); reply = "" }
+                    VoiceButton(
+                        enabled = !busy,
+                        onRecorded = { f -> viewModel.transcribe(f) { t -> reply = (reply.trim() + " " + t).trim() } },
+                        onError = { viewModel.note(it) }
+                    )
+                    OutlinedTextField(
+                        value = reply,
+                        onValueChange = { reply = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Ask Aira a follow-up…") }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        enabled = reply.isNotBlank() && !busy,
+                        onClick = { viewModel.sendAnswer(reply); reply = "" }
+                    ) { Text("Send") }
+                }
             }
         }
     ) { padding ->
@@ -91,7 +106,7 @@ fun DoubtDetailScreen(viewModel: DoubtDetailViewModel, onBack: () -> Unit) {
                             Text(state.doubt?.name ?: "", style = MaterialTheme.typography.titleLarge)
                             if (!state.doubt?.content.isNullOrBlank()) {
                                 Spacer(Modifier.height(4.dp))
-                                Text(state.doubt?.content ?: "")
+                                TextWithPhotos(state.doubt?.content ?: "")
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -102,13 +117,13 @@ fun DoubtDetailScreen(viewModel: DoubtDetailViewModel, onBack: () -> Unit) {
                     }
                 }
                 items(state.answers, key = { it.id }) { answer -> AnswerBubble(answer) }
-                if (state.aiPending) {
-                    item { Text("Aira is reviewing this one...", style = MaterialTheme.typography.bodySmall) }
-                }
-                if (state.answers.none { it.isAi } && !state.aiPending) {
+                if (state.aiStatus == "thinking" || state.askingAira) {
+                    item { Text("✨ Aira is thinking…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+                } else if (state.aiStatus == "failed") {
                     item {
-                        TextButton(onClick = { viewModel.askAira() }, enabled = !state.askingAira) {
-                            Text(if (state.askingAira) "Asking Aira..." else "✨ Ask Aira")
+                        Column {
+                            Text("Aira couldn't answer just now.", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { viewModel.askAira() }) { Text("✨ Try again") }
                         }
                     }
                 }
@@ -126,15 +141,19 @@ private fun AnswerBubble(answer: DoubtAnswer) {
         )
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(if (answer.isAi) "✨ Aira" else answer.userName, style = MaterialTheme.typography.labelLarge)
+            Text(if (answer.isAi) "✨ Aira" else if (answer.isMine) "You" else answer.userName, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(4.dp))
-            Text(answer.content)
-            answer.steps?.let { steps ->
+            val steps = answer.steps
+            if (!answer.isAi || steps == null || steps.size <= 1) TextWithPhotos(if (answer.isAi && steps?.size == 1) steps[0].body else answer.content)
+            if (answer.isAi && answer.lowConfidence) {
+                Text("⚠ Aira isn't fully sure about this — please check with your teacher.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
+            }
+            if (steps != null && steps.size > 1) steps.let { steps ->
                 Spacer(Modifier.height(8.dp))
                 steps.forEachIndexed { i, step ->
                     Column(Modifier.padding(top = 6.dp)) {
-                        Text("Step ${i + 1}: ${step.title}", style = MaterialTheme.typography.labelMedium)
-                        Text(step.body, style = MaterialTheme.typography.bodySmall)
+                        Text("Step ${i + 1}: ${plainAnswer(step.title)}", style = MaterialTheme.typography.labelMedium)
+                        Text(plainAnswer(step.body), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

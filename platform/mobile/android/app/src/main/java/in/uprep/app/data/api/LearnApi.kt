@@ -1,6 +1,9 @@
 package `in`.uprep.app.data.api
 
 import retrofit2.Response
+import okhttp3.MultipartBody
+import retrofit2.http.Multipart
+import retrofit2.http.Part
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
@@ -96,15 +99,21 @@ data class DoubtDetail(
 data class AnswerStep(val title: String, val body: String)
 data class DoubtAnswer(
     val id: String, val content: String, val userId: String?, val userName: String,
-    val timeCreated: Long, val isAi: Boolean, val steps: List<AnswerStep>?
+    val timeCreated: Long, val isAi: Boolean, val steps: List<AnswerStep>?,
+    val isMine: Boolean = false, val lowConfidence: Boolean = false
 )
 data class DoubtDetailResponse(
     val doubt: DoubtDetail? = null,
     val answers: List<DoubtAnswer> = emptyList(),
     val relatedContent: List<RelatedContentItem> = emptyList(),
     val aiPending: Boolean = false,
+    // idle | thinking (answer on its way — check again shortly) | failed (offer Try again)
+    val aiStatus: String? = null,
     val error: String? = null
 )
+// Ask Aira by photo / voice
+data class ExtractFileResponse(val text: String? = null, val imageUrl: String? = null, val error: String? = null)
+data class TranscribeResponse(val text: String? = null, val error: String? = null)
 
 data class PostAnswerBody(val content: String)
 data class PostAnswerResponse(val id: String?, val content: String?, val userName: String?, val timeCreated: Long?, val error: String? = null)
@@ -164,6 +173,14 @@ interface LearnApi {
 
     @POST("/api/learn/doubts/{id}")
     suspend fun postAnswer(@Path("id") id: String, @Body body: PostAnswerBody): Response<PostAnswerResponse>
+
+    @Multipart
+    @POST("/api/learn/doubts/extract-file")
+    suspend fun extractFile(@Part file: MultipartBody.Part): Response<ExtractFileResponse>
+
+    @Multipart
+    @POST("/api/learn/doubts/transcribe")
+    suspend fun transcribe(@Part file: MultipartBody.Part): Response<TranscribeResponse>
 
     @POST("/api/learn/doubts/{id}/ai-answer")
     suspend fun askAira(@Path("id") id: String): Response<AiAnswerResponse>
