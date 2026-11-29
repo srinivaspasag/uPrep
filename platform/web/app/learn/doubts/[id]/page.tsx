@@ -6,6 +6,8 @@ import AnswerText from "@/components/AnswerText";
 import GuidedAnswer, { type AnswerStep } from "@/components/GuidedAnswer";
 import RelatedContent, { AiraRecommendedVideo, type RelatedItem } from "@/components/RelatedContent";
 import { AiraAvatar } from "../layout";
+import MathText from "@/components/MathText";
+import { CameraIcon, photoMarkdown, readQuestionFile, useVoiceRecorder } from "@/components/AskInputs";
 
 type Answer = {
   id: string;
@@ -95,48 +97,28 @@ export default function DoubtConversationPage() {
     load();
   }, [load]);
 
-  // Voice input for the reply box. Uses the browser's built-in speech
-  // recognition (Chrome/Edge only) — no external API, no extra dependency.
-  const [isListening, setIsListening] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  // Voice: record → written out by the server → into the reply box.
+  const voice = useVoiceRecorder(
+    (t) => setReply((prev) => (prev.trim() ? prev.trim() + " " : "") + t),
+    (m) => setError(m)
+  );
+  const isListening = voice.state === "recording";
+  const voiceSupported = voice.supported;
+  const toggleListening = voice.toggle;
 
-  useEffect(() => {
-    const SpeechRecognitionCtor =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognitionCtor) return; // Firefox/Safari: mic button just won't render.
-
-    const recognition = new SpeechRecognitionCtor();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = "en-IN";
-
-    recognition.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      setReply(transcript);
-    };
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
-
-    recognitionRef.current = recognition;
-    setVoiceSupported(true);
-
-    return () => recognition.abort();
-  }, []);
-
-  function toggleListening() {
-    const recognition = recognitionRef.current;
-    if (!recognition) return;
-    if (isListening) {
-      recognition.stop();
-    } else {
-      setReply("");
-      recognition.start();
-      setIsListening(true);
-    }
+  // A photo as a follow-up: read into text, sent with the photo.
+  const photoRef = useRef<HTMLInputElement>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  async function sendPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setPhotoBusy(true);
+    setError(null);
+    const d = await readQuestionFile(file);
+    setPhotoBusy(false);
+    if ("error" in d) return setError(d.error);
+    await postAnswer([reply.trim(), d.text, photoMarkdown(d.imageUrl)].filter(Boolean).join("\n\n"));
   }
 
   // Aira's answer, computed early (before the loading/not-found guards
@@ -245,14 +227,15 @@ export default function DoubtConversationPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiAnswer?.id, ttsSupported]);
 
-  async function postAnswer() {
-    if (!reply.trim()) return;
+  async function postAnswer(override?: string) {
+    const text = (override ?? reply).trim();
+    if (!text) return;
     setSaving(true);
     setError(null);
     const res = await fetch(`/api/learn/doubts/${id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: reply.trim() }),
+      body: JSON.stringify({ content: text }),
     });
     setSaving(false);
     if (!res.ok) {
@@ -306,7 +289,7 @@ export default function DoubtConversationPage() {
   const bubble = (a: Answer) =>
     a.isMine && !a.isAi ? (
       <div key={a.id} className="mt-5 flex justify-end">
-        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white">{a.content}</div>
+        <MathText className="block max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white [&_img]:rounded-lg [&_img]:bg-white">{a.content}</MathText>
       </div>
     ) : a.isAi ? (
       <div key={a.id} className="mt-5 flex items-start gap-2.5" data-testid="aira-reply">
@@ -349,8 +332,8 @@ export default function DoubtConversationPage() {
           {/* Question, as a chat bubble on the right — this is "your message". */}
           <div className="mt-4 flex justify-end">
             <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white">
-              <div className="font-medium">{doubt.name}</div>
-              {doubt.content && <div className="mt-1 whitespace-pre-wrap text-white/80">{doubt.content}</div>}
+              <MathText className="block font-medium">{doubt.name}</MathText>
+              {doubt.content && <MathText className="mt-1 block whitespace-pre-wrap text-white/80 [&_img]:rounded-lg [&_img]:bg-white">{doubt.content}</MathText>}
             </div>
           </div>
           {doubt.subject && <div className="mt-1.5 text-right text-[11px] text-[#8890A1]">{doubt.subject}</div>}
@@ -438,9 +421,19 @@ export default function DoubtConversationPage() {
               }
             }}
             rows={1}
-            placeholder={isListening ? "Listening…" : "Ask Aira a follow-up question…"}
+            placeholder={isListening ? "Listening… tap the mic again when done" : voice.state === "working" ? "Writing out what you said…" : photoBusy ? "Reading your photo…" : "Ask Aira a follow-up question…"}
             className="max-h-32 flex-1 resize-none rounded-2xl border border-[#D9D6C9] px-4 py-2.5 text-sm text-[#16233D] outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
           />
+          <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={sendPhoto} data-testid="followup-photo" />
+          <button
+            type="button"
+            onClick={() => photoRef.current?.click()}
+            disabled={photoBusy || saving}
+            title="Ask with a photo"
+            className="shrink-0 rounded-full bg-[#EDEEE9] p-2.5 text-[#3E4A63] transition hover:bg-[#e2e0d5] disabled:opacity-50"
+          >
+            <CameraIcon />
+          </button>
           {voiceSupported && (
             <button
               type="button"
@@ -461,7 +454,7 @@ export default function DoubtConversationPage() {
             </button>
           )}
           <button
-            onClick={postAnswer}
+            onClick={() => postAnswer()}
             disabled={saving || !reply.trim()}
             className="shrink-0 rounded-full bg-[#e8443b] px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-900/10 transition hover:bg-[#d33c34] disabled:opacity-60"
           >

@@ -47,7 +47,7 @@ export function aiTutorConfigured(): boolean {
 }
 
 // Fallback when the main model is rate-limited (separate limits on Groq).
-const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "llama-3.3-70b-versatile";
+const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-20b";
 const MAX_PARALLEL = Number(process.env.AIRA_MAX_PARALLEL || 4);
 const DEADLINE_MS = 90_000; // give up on one answer after this long
 
@@ -307,13 +307,15 @@ async function answerNow(db: Db, doubtId: string, mode: AnswerMode): Promise<boo
 
     const followUp = comments.some((c) => c.userId === "ai-tutor");
     const useMode: AnswerMode = followUp ? "detailed" : mode;
-    const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n) + " …" : t);
+    // photos are shown in the chat; the model gets the question text only
+    const noPics = (t: string) => t.replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
+    const cut = (t: string, n: number) => ((t = noPics(t)), t.length > n ? t.slice(0, n) + " …" : t);
     const messages: ChatMessage[] = [
       {
         role: "system",
         content: `You are Aira, a tutor answering student doubts on a study platform. ${followUp ? FOLLOWUP_INSTRUCTIONS : MODE_INSTRUCTIONS[useMode]} ${SYSTEM_RULES}`,
       },
-      { role: "user", content: `${context}\n\n${examples}\n\nStudent's doubt:\n${[doubt.name, doubt.content].filter(Boolean).join("\n\n")}` },
+      { role: "user", content: `${context}\n\n${examples}\n\nStudent's doubt:\n${[doubt.name, noPics(String(doubt.content || ""))].filter(Boolean).join("\n\n")}` },
     ];
     // the latest exchanges only, so a long conversation stays small
     for (const c of comments.slice(-10)) {
