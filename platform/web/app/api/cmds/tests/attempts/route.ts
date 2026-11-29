@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { secondsLeft } from "@/lib/examClock";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { resolveOrgId } from "@/lib/org-scope";
@@ -67,7 +68,7 @@ export async function GET(req: NextRequest) {
           name: info.name,
           memberId: info.memberId,
           answered: d.answers ? Object.keys(d.answers).length : 0,
-          remaining: typeof d.remaining === "number" ? d.remaining : null,
+          remaining: typeof d.deadline === "number" || typeof d.remaining === "number" ? secondsLeft(d) : null,
           updatedAt: Number(d.updatedAt) || 0,
         };
       });

@@ -1,17 +1,17 @@
 import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { getDb } from "./mongo";
+import { LEGACY_LOCK_MS, stillRunning } from "./examClock";
 
 // Aira (AI doubts) is closed to a student while they have a test in
 // progress — otherwise "Pause & exit", ask Aira, resume answers the paper.
 //
 // A test is "in progress" when the test page has saved progress for it
-// (testprogress — written every 15 s while attempting and on Pause & exit,
-// deleted on submit), it still has time left, and the student has no
-// finished attempt for it. Progress untouched for more than a day is treated
-// as abandoned, so a test left unfinished can't lock Aira forever.
-
-const STALE_MS = 24 * 60 * 60 * 1000;
+// (testprogress — written when the exam starts, every few seconds while
+// attempting and on Pause & exit, deleted on submit), its time is not over,
+// and the student has no finished attempt for it. The clock keeps running
+// while paused (lib/examClock), so Aira stays closed until the student
+// submits or the test's time runs out — no matter how long they pause.
 
 export type ActiveExam = { testId: string; testName: string };
 
@@ -20,12 +20,12 @@ export async function activeExam(userId: string): Promise<ActiveExam | null> {
   const db = await getDb();
   const open: any[] = await db
     .collection("testprogress")
-    .find({ userId, updatedAt: { $gt: Date.now() - STALE_MS } })
+    .find({ userId, $or: [{ deadline: { $gt: Date.now() } }, { deadline: { $exists: false }, updatedAt: { $gt: Date.now() - LEGACY_LOCK_MS } }] })
     .sort({ updatedAt: -1 })
     .limit(5)
     .toArray();
   for (const p of open) {
-    if (typeof p.remaining === "number" && p.remaining <= 0) continue;
+    if (!stillRunning(p)) continue;
     const testId = String(p.testId);
     const finished = await db
       .collection("userentityattempts")
