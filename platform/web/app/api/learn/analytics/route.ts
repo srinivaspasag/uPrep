@@ -115,14 +115,18 @@ export async function GET(req: NextRequest) {
       results.push({
         entityId: t.testId,
         name: t.name,
-        score: me.score,
-        totalMarks: me.totalMarks,
+        // whole numbers for the app (it reads Int); exact values alongside
+        score: Math.round(me.score),
+        scoreExact: me.score,
+        totalMarks: Math.round(me.totalMarks),
         percent: me.percent,
         rank: me.rank,
         totalStudents: me.totalStudents,
         attemptedAt,
       });
-      trend.push({ testId: t.testId, name: t.name, date: attemptedAt, pct: me.percent, avg: t.avgPercent, high, subjects: subj });
+      // pct stays a whole number: the Android app (1.15 and older) reads it as
+      // an Int and its JSON parser fails on 59.2. The exact value is `percent`.
+      trend.push({ testId: t.testId, name: t.name, date: attemptedAt, pct: Math.round(me.percent), percent: me.percent, avg: t.avgPercent, high, subjects: subj });
     }
 
     trend.sort((a, b) => a.date - b.date);

@@ -45,8 +45,8 @@ export default function AnalyticsPage() {
     fetch(`/api/learn/analytics?userId=${encodeURIComponent(s.id)}`)
       .then((r) => r.json())
       .then((d) => {
-        setResults(d.results || []);
-        setTrend(d.trend || []);
+        setResults((d.results || []).map((r: any) => ({ ...r, score: typeof r.scoreExact === "number" ? r.scoreExact : r.score })));
+        setTrend((d.trend || []).map((t: any) => ({ ...t, pct: typeof t.percent === "number" ? t.percent : t.pct })));
         setSubjects(d.subjects || []);
         setTypes(d.types || []);
         setSummary(d.summary || null);
