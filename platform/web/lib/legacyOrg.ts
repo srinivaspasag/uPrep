@@ -49,6 +49,10 @@ async function callLegacy<T = any>(
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: form,
+    // Never from Next's data cache: a POST made while rendering a GET page is
+    // cached by default, which served stale (even empty or failed) legacy
+    // replies — e.g. chapters showing "Not tagged" after they were tagged.
+    cache: "no-store",
   });
   const json = await resp.json().catch(() => ({}));
   if (json.errorCode) {

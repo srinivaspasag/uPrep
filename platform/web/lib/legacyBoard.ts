@@ -1,4 +1,6 @@
 import { API, CALLING_APP, CALLING_APP_ID } from "./config";
+import { getDb } from "./mongo";
+import { catalogOwnerOrgs, resolveCourseCatalog } from "./grants";
 
 // Calls the LIVE legacy board-services backend (Play, http://lmsbe:19016 in
 // production) — the real Board Tree service: subject/chapter/topic nodes
@@ -43,24 +45,59 @@ export async function resolveBoardNames(
 ): Promise<Record<string, string>> {
   const unique = Array.from(new Set(ids.filter(Boolean)));
   if (unique.length === 0) return {};
+  const out: Record<string, string> = {};
+  for (const b of await fetchBoardInfos(orgId, unique)) if (b.name) out[b.id] = b.name;
+  return out;
+}
+
+// The board service only returns boards OWNED by the ownerId asked for
+// (BoardDAO.collectHierarchy filters ownerId). An institute that uses shared
+// or linked subjects has its questions tagged to chapters owned by the
+// providing org, so asking only with its own id left those chapters
+// nameless ("Not tagged to a chapter" in analytics). Ask the institute
+// first, then every org its course catalog comes from (same owner list the
+// chapter picker uses — app/api/cmds/tools/boards) for whatever is missing.
+type BoardInfo = { id: string; name: string; parentId: string | null };
+async function ownerOrgsFor(orgId: string): Promise<string[]> {
+  try {
+    const db = await getDb();
+    return catalogOwnerOrgs(orgId, await resolveCourseCatalog(db, orgId));
+  } catch {
+    return [orgId];
+  }
+}
+async function treesFor(ownerId: string, ids: string[]): Promise<BoardInfo[]> {
   try {
     const res = await callBoardService<{ list?: any[] }>("getTreesOfBoards", {
-      orgId,
+      orgId: ownerId,
       userId: "admin",
       callingUserId: "admin",
       context: "ORG",
-      ownerId: orgId,
-      treeRootIds: unique,
+      ownerId,
+      treeRootIds: ids,
       depth: 0,
     });
-    const out: Record<string, string> = {};
-    for (const t of res.list || []) {
-      if (t?.board?.id && t.board.name) out[t.board.id] = t.board.name;
-    }
-    return out;
+    return (res.list || [])
+      .filter((t: any) => t?.board?.id)
+      .map((t: any) => ({
+        id: String(t.board.id),
+        name: t.board.name || "",
+        parentId: Array.isArray(t.board.parentIds) && t.board.parentIds.length ? String(t.board.parentIds[0]) : null,
+      }));
   } catch {
-    return {};
+    return [];
   }
+}
+async function fetchBoardInfos(orgId: string, ids: string[]): Promise<BoardInfo[]> {
+  const found = new Map<string, BoardInfo>();
+  for (const b of await treesFor(orgId, ids)) found.set(b.id, b);
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length) {
+    const others = (await ownerOrgsFor(orgId)).filter((o) => o !== orgId);
+    const lists = await Promise.all(others.map((o) => treesFor(o, missing)));
+    for (const list of lists) for (const b of list) if (!found.has(b.id)) found.set(b.id, b);
+  }
+  return Array.from(found.values());
 }
 
 // Resolves a set of (usually chapter-level) board ids all the way up to
@@ -77,23 +114,11 @@ export async function resolveBoardSubjects(
   const unique = Array.from(new Set(chapterIds.filter(Boolean)));
   if (unique.length === 0) return {};
   try {
-    const res = await callBoardService<{ list?: any[] }>("getTreesOfBoards", {
-      orgId,
-      userId: "admin",
-      callingUserId: "admin",
-      context: "ORG",
-      ownerId: orgId,
-      treeRootIds: unique,
-      depth: 0,
-    });
     const parentOf: Record<string, string | null> = {};
     const nameOf: Record<string, string> = {};
-    for (const t of res.list || []) {
-      const id = t?.board?.id;
-      if (!id) continue;
-      nameOf[id] = t.board.name || "";
-      const parentIds: string[] = Array.isArray(t.board.parentIds) ? t.board.parentIds : [];
-      parentOf[id] = parentIds[0] || null;
+    for (const b of await fetchBoardInfos(orgId, unique)) {
+      nameOf[b.id] = b.name;
+      parentOf[b.id] = b.parentId;
     }
     const subjectIds = Array.from(new Set(Object.values(parentOf).filter(Boolean))) as string[];
     const subjectNames = subjectIds.length ? await resolveBoardNames(orgId, subjectIds) : {};
@@ -123,6 +148,10 @@ export async function callBoardService<T = any>(
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: form,
+    // Never from Next's data cache: a POST made while rendering a GET page is
+    // cached by default, which served stale (even empty or failed) legacy
+    // replies — e.g. chapters showing "Not tagged" after they were tagged.
+    cache: "no-store",
   });
   const json = await resp.json().catch(() => ({}));
   if (json.errorCode) {

@@ -423,7 +423,13 @@ export default function TestAnalyticsPage() {
                                 Curriculum
                               </div>
                               {s.topics.length === 0 ? (
-                                <p className="mt-1 text-sm text-slate-400">Not tagged to a chapter.</p>
+                                <p className="mt-1 text-sm text-slate-400">
+                                  Questions not tagged to chapters yet.{" "}
+                                  <a href="/cmds/questions" className="text-blue-600 hover:underline">
+                                    Tag them in Question Bank
+                                  </a>{" "}
+                                  to see the curriculum.
+                                </p>
                               ) : (
                                 <ul className="mt-1 space-y-0.5 text-sm text-slate-600">
                                   {s.topics.map((t) => (
