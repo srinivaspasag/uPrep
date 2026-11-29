@@ -440,73 +440,7 @@ export default function TestAnalyticsPage() {
                   </div>
                 )}
 
-                {tab === "overview" && (
-                  <div className="mt-5 space-y-6">
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-                      <Stat label="Attempts" value={detail.overall.attempts} />
-                      <Stat label="Students" value={detail.overall.students} />
-                      <Stat label="Total marks" value={detail.test.totalMarks} />
-                      <Stat label="Average score" value={detail.overall.avgScore} />
-                      <Stat label="Average %" value={`${detail.overall.avgPercent}%`} />
-                      <Stat label="Average time" value={fmtTime(detail.overall.avgTimeSec)} />
-                      <Stat
-                        label="High / Low"
-                        value={`${detail.overall.highScore} / ${detail.overall.lowScore}`}
-                      />
-                    </div>
-
-                    <div className="grid gap-6 lg:grid-cols-2">
-                      {/* Top performers */}
-                      <div className="rounded-lg border border-slate-200 p-4">
-                        <div className="text-sm text-slate-500">Average Score</div>
-                        <div className="text-3xl font-light text-sky-600">{detail.overall.avgPercent} %</div>
-                        <h3 className="mt-4 text-sm font-semibold text-slate-600">Top performers</h3>
-                        {detail.topPerformers.length === 0 ? (
-                          <p className="mt-3 text-sm text-slate-400">No results yet.</p>
-                        ) : (
-                          <ol className="mt-3 space-y-2">
-                            {detail.topPerformers.map((p, i) => (
-                              <li key={i} className="flex items-center justify-between text-sm">
-                                <span className="flex items-center gap-2">
-                                  <span
-                                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                                      i === 0
-                                        ? "bg-amber-100 text-amber-700"
-                                        : i === 1
-                                        ? "bg-slate-200 text-slate-600"
-                                        : i === 2
-                                        ? "bg-orange-100 text-orange-700"
-                                        : "bg-slate-100 text-slate-500"
-                                    }`}
-                                  >
-                                    {i + 1}
-                                  </span>
-                                  <span className="font-medium text-slate-700">{p.name}</span>
-                                  {p.memberId && <span className="text-xs text-slate-400">({p.memberId})</span>}
-                                </span>
-                                <span className="text-slate-600">
-                                  {p.score}
-                                  <span className="text-slate-400"> · {p.percent}%</span>
-                                </span>
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                        {detail.resultSheet.length > 0 && (
-                          <button
-                            onClick={() => setTab("results")}
-                            className="mt-3 text-xs font-medium text-blue-600 hover:underline"
-                          >
-                            See every student's score ({detail.resultSheet.length}) →
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Attempts marks distribution: % of students in each marks range */}
-                      <MarksDistribution scores={detail.resultSheet.map((r) => r.score)} />
-                    </div>
-                  </div>
-                )}
+                {tab === "overview" && <OverviewPanel detail={detail} onSeeAll={() => setTab("results")} />}
 
                 {tab === "questions" && (
                   <div className="mt-5">
@@ -1476,49 +1410,268 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-// "Attempts Marks Distribution": the class's marks split into 5 equal ranges
-// (lowest to highest score), each bar the % of students in that range.
-function MarksDistribution({ scores }: { scores: number[] }) {
-  if (scores.length === 0)
-    return (
-      <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-400">No results yet.</div>
-    );
+// ---------------------------------------------------------------- Overview
+// Overall Performance, laid out per the data-viz method: one hero figure (the
+// class average %), a KPI row, the score spread, the marks distribution,
+// top performers as a meter list, and subject averages. One data hue
+// (#257de0) everywhere — every chart here is a single series; hairline
+// recessive grid; values in text inks; hover on every mark; nothing gated
+// behind hover (every number is also printed or in the Result Sheet).
+const VIZ = {
+  series: "#257de0",
+  seriesSoft: "#cce3fd", // sequential step 100: score-range band
+  grid: "#e7e7e7",
+  axis: "#c2c2c2",
+  ink: "#191919",
+  ink2: "#666666",
+};
+
+const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+function OverviewPanel({ detail, onSeeAll }: { detail: Detail; onSeeAll: () => void }) {
+  const o = detail.overall;
+  const total = detail.test.totalMarks || 0;
+  const scores = detail.resultSheet.map((r) => r.score);
+  // Subject averages: mean subject score over the class, against the subject's marks.
+  const subjects = detail.subjects
+    .map((s) => {
+      const vals = detail.resultSheet
+        .map((r) => r.subjects.find((x) => x.name === s.name)?.score)
+        .filter((v): v is number => typeof v === "number");
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+      const high = vals.length ? Math.max(...vals) : 0;
+      return { name: s.name, total: s.totalMarks, avg, high, pct: s.totalMarks ? (avg / s.totalMarks) * 100 : 0 };
+    })
+    .filter((s) => s.total > 0);
+
+  if (detail.resultSheet.length === 0)
+    return <p className="mt-10 text-center text-sm text-slate-400">No finished attempts yet.</p>;
+
+  return (
+    <div className="mt-5 space-y-5">
+      {/* Hero + KPI row */}
+      <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="text-sm text-slate-500">Class average</div>
+          <div className="mt-1 flex items-baseline gap-3">
+            <span className="text-5xl font-semibold tracking-tight text-slate-900">{fmtNum(o.avgPercent)}%</span>
+            <span className="text-sm text-slate-500">
+              {fmtNum(o.avgScore)} of {total} marks
+            </span>
+          </div>
+          <ScoreRange low={o.lowScore} high={o.highScore} avg={o.avgScore} total={total} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <KpiTile label="Students" value={String(o.students)} sub={o.attempts !== o.students ? `${o.attempts} attempts` : "1 attempt each"} />
+          <KpiTile label="Average time" value={fmtTime(o.avgTimeSec)} sub={detail.test.durationMin ? `of ${detail.test.durationMin} min` : ""} />
+          <KpiTile label="Highest" value={fmtNum(o.highScore)} sub={total ? `${fmtNum((o.highScore / total) * 100)}% of ${total}` : ""} />
+          <KpiTile label="Lowest" value={fmtNum(o.lowScore)} sub={total ? `${fmtNum((o.lowScore / total) * 100)}% of ${total}` : ""} />
+        </div>
+      </div>
+
+      {/* Distribution + top performers */}
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+        <MarksDistribution scores={scores} avg={o.avgScore} />
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold text-slate-800">Top performers</h3>
+            <button onClick={onSeeAll} className="text-xs font-medium text-blue-600 hover:underline">
+              All {detail.resultSheet.length} students →
+            </button>
+          </div>
+          <ol className="mt-4 space-y-3.5">
+            {detail.topPerformers.map((p, i) => (
+              <li key={i}>
+                <div className="flex items-baseline gap-2 text-sm">
+                  <span className="w-5 shrink-0 text-right text-xs font-semibold text-slate-400">{i + 1}</span>
+                  <span className="min-w-0 truncate font-medium text-slate-800">{p.name}</span>
+                  {p.memberId && <span className="hidden text-xs text-slate-400 sm:inline">{p.memberId}</span>}
+                  <span className="ml-auto shrink-0 tabular-nums text-slate-800">
+                    {fmtNum(p.score)}
+                    <span className="ml-1.5 text-xs text-slate-500">{fmtNum(p.percent)}%</span>
+                  </span>
+                </div>
+                <Meter pct={p.percent} className="ml-7 mt-1.5" />
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      {/* Subject averages */}
+      {subjects.length > 1 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="text-sm font-semibold text-slate-800">Subject averages</h3>
+          <p className="mt-0.5 text-xs text-slate-500">Class average in each subject, with the highest score.</p>
+          <ul className="mt-4 grid gap-x-8 gap-y-4 md:grid-cols-2">
+            {subjects.map((s) => (
+              <li key={s.name}>
+                <div className="flex items-baseline gap-2 text-sm">
+                  <span className="font-medium text-slate-800">{s.name}</span>
+                  <span className="ml-auto tabular-nums text-slate-800">{fmtNum(Math.round(s.pct * 10) / 10)}%</span>
+                </div>
+                <Meter pct={s.pct} marker={s.total ? (s.high / s.total) * 100 : undefined} className="mt-1.5" />
+                <div className="mt-1 text-xs text-slate-500">
+                  avg {fmtNum(Math.round(s.avg * 10) / 10)} / {s.total} · highest {fmtNum(s.high)}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KpiTile({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+      <div className="text-sm text-slate-500">{label}</div>
+      <div className="mt-0.5 text-2xl font-semibold text-slate-900">{value}</div>
+      {sub && <div className="text-xs text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+// Meter: the fill on a lighter step of the same hue; optional tick (e.g. highest).
+function Meter({ pct, marker, className = "" }: { pct: number; marker?: number; className?: string }) {
+  const w = Math.max(0, Math.min(100, pct));
+  return (
+    <div className={`relative h-2 rounded-full ${className}`} style={{ background: VIZ.seriesSoft }}>
+      <div className="h-2 rounded-full" style={{ width: `${w}%`, background: VIZ.series }} />
+      {marker !== undefined && (
+        <div
+          className="absolute -top-1 h-4 w-0.5 rounded"
+          style={{ left: `calc(${Math.max(0, Math.min(100, marker))}% - 1px)`, background: VIZ.ink }}
+          title="Highest"
+        />
+      )}
+    </div>
+  );
+}
+
+// Score spread on the 0–total scale: lowest→highest band, the average marked.
+function ScoreRange({ low, high, avg, total }: { low: number; high: number; avg: number; total: number }) {
+  if (!total) return null;
+  const at = (v: number) => `${Math.max(0, Math.min(100, (v / total) * 100))}%`;
+  return (
+    <div className="mt-6">
+      <div className="mb-2 flex justify-between text-xs text-slate-500">
+        <span>Score spread</span>
+        <span>
+          lowest {fmtNum(low)} · highest {fmtNum(high)}
+        </span>
+      </div>
+      <div className="relative h-8">
+        <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{ background: VIZ.axis }} />
+        <div
+          className="absolute top-1/2 h-3 -translate-y-1/2 rounded-full"
+          style={{ left: at(low), width: `calc(${at(high)} - ${at(low)})`, background: VIZ.seriesSoft }}
+          title={`Scores ranged from ${fmtNum(low)} to ${fmtNum(high)}`}
+        />
+        <div
+          className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white"
+          style={{ left: at(avg), background: VIZ.series }}
+          title={`Average ${fmtNum(avg)}`}
+        />
+      </div>
+      <div className="relative h-4 text-[11px] tabular-nums text-slate-500">
+        <span className="absolute left-0">0</span>
+        <span className="absolute -translate-x-1/2 font-medium text-slate-700" style={{ left: at(avg) }}>
+          avg {fmtNum(avg)}
+        </span>
+        <span className="absolute right-0">{total}</span>
+      </div>
+    </div>
+  );
+}
+
+// "Attempts Marks Distribution": the class's marks in 5 equal ranges (lowest to
+// highest score); each column is the % of students in that range. Thin columns
+// (24px), 4px rounded caps, hairline grid, value on the cap, hover tooltip.
+function MarksDistribution({ scores, avg }: { scores: number[]; avg: number }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (scores.length === 0) return null;
   const lo = Math.floor(Math.min(...scores));
   const hi = Math.ceil(Math.max(...scores));
   const step = Math.max(1, Math.ceil((hi - lo + 1) / 5));
-  const bins = Array.from({ length: 5 }, (_, i) => ({ from: lo + i * step, to: lo + (i + 1) * step, n: 0 }));
+  const bins = Array.from({ length: 5 }, (_, i) => ({ from: lo + i * step, to: lo + (i + 1) * step - 1, n: 0 }));
   for (const sc of scores) bins[Math.min(4, Math.floor((sc - lo) / step))].n++;
-  const used = bins;
-  const W = 330, H = 240, L = 30, T = 20, B = 40;
-  const bw = (W - L - 10) / used.length;
-  const yv = (v: number) => T + (1 - v / 100) * (H - T - B);
+  const pcts = bins.map((b) => Math.round((b.n / scores.length) * 1000) / 10);
+  const top = Math.min(100, Math.max(20, Math.ceil(Math.max(...pcts) / 20) * 20));
+  const W = 460, H = 290, L = 34, R = 8, T = 16, B = 34;
+  const band = (W - L - R) / bins.length;
+  const bw = 24;
+  const y = (v: number) => T + (1 - v / top) * (H - T - B);
+  const ticks = Array.from({ length: top / 20 + 1 }, (_, i) => i * 20);
+  const avgBin = bins.findIndex((b) => avg >= b.from && avg <= b.to + 0.999);
   return (
-    <div className="rounded-lg border border-slate-200 p-4">
-      <h3 className="text-center text-sm font-semibold text-slate-700">Attempts Marks Distribution</h3>
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full">
-        <text x={L} y={10} fontSize="12" fill="#0284c7">% students</text>
-        {[0, 20, 40, 60, 80, 100].map((v) => (
-          <g key={v}>
-            <line x1={L} x2={W - 10} y1={yv(v)} y2={yv(v)} stroke="#f1f5f9" />
-            <text x={L - 5} y={yv(v) + 3} textAnchor="end" fontSize="11" fill="#94a3b8">{v}</text>
-          </g>
-        ))}
-        {used.map((b, i) => {
-          const pct = Math.round((b.n / scores.length) * 10000) / 100;
-          const x0 = L + i * bw + bw * 0.15;
-          return (
-            <g key={i}>
-              <title>{`${b.n} student${b.n === 1 ? "" : "s"} scored ${b.from} to ${b.to - 1}`}</title>
-              <rect x={x0} y={yv(pct)} width={bw * 0.7} height={H - B - yv(pct)} fill="#3b82f6" rx={2} />
-              <text x={x0 + bw * 0.35} y={yv(pct) - 4} textAnchor="middle" fontSize="12" fill="#334155">{pct}%</text>
-              <text x={x0 + bw * 0.35} y={H - B + 14} textAnchor="middle" fontSize="12" fill="#475569">
-                {b.from} to {b.to - 1}
+    <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-sm font-semibold text-slate-800">Marks distribution</h3>
+        <span className="text-xs text-slate-500">% of students in each marks range</span>
+      </div>
+      <div className="relative mt-3">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Marks distribution">
+          {ticks.map((v) => (
+            <g key={v}>
+              <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 0 ? VIZ.axis : VIZ.grid} strokeWidth="1" />
+              <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" fill={VIZ.ink2} style={{ fontVariantNumeric: "tabular-nums" }}>
+                {v}%
               </text>
             </g>
-          );
-        })}
-        <text x={W - 12} y={H - 6} textAnchor="end" fontSize="12" fill="#0284c7">Marks</text>
-      </svg>
+          ))}
+          {bins.map((b, i) => {
+            const cx = L + band * i + band / 2;
+            const h = Math.max(0, y(0) - y(pcts[i]));
+            const r = Math.min(4, h);
+            const x0 = cx - bw / 2;
+            const top0 = y(pcts[i]);
+            // rounded data-end, square at the baseline
+            const d = h
+              ? `M${x0},${y(0)} V${top0 + r} Q${x0},${top0} ${x0 + r},${top0} H${x0 + bw - r} Q${x0 + bw},${top0} ${x0 + bw},${top0 + r} V${y(0)} Z`
+              : "";
+            return (
+              <g
+                key={i}
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+                tabIndex={0}
+                className="outline-none"
+              >
+                <rect x={cx - band / 2} y={T} width={band} height={H - T - B} fill="transparent" />
+                {d && <path d={d} fill={VIZ.series} opacity={hover === null || hover === i ? 1 : 0.55} />}
+                <text x={cx} y={top0 - 6} textAnchor="middle" fontSize="11" fontWeight="600" fill={VIZ.ink}>
+                  {pcts[i]}%
+                </text>
+                <text x={cx} y={H - B + 16} textAnchor="middle" fontSize="11" fill={VIZ.ink2}>
+                  {b.from}–{b.to}
+                </text>
+                {i === avgBin && (
+                  <text x={cx} y={H - 4} textAnchor="middle" fontSize="10" fill={VIZ.ink2}>
+                    ▲ class average
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {hover !== null && (
+          <div
+            className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-lg"
+            style={{ left: `${((L + band * hover + band / 2) / W) * 100}%`, top: 0 }}
+          >
+            <div className="text-sm font-semibold">
+              {bins[hover].n} student{bins[hover].n === 1 ? "" : "s"} · {pcts[hover]}%
+            </div>
+            <div className="text-slate-300">
+              scored {bins[hover].from} to {bins[hover].to}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
