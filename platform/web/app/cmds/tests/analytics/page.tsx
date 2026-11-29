@@ -133,6 +133,7 @@ export default function TestAnalyticsPage() {
   // sort (AnalyticsManager.getQuestionSetOrderQuery — sorts by attempts or
   // correct count, asc/desc). We already compute both per question, so this
   // is a pure client-side resort, no new data needed.
+  const [qView, setQView] = useState<"questions" | "table">("questions");
   const [qSort, setQSort] = useState<"default" | "mostAttempted" | "leastAttempted" | "mostCorrect" | "leastCorrect">(
     "default"
   );
@@ -457,7 +458,9 @@ export default function TestAnalyticsPage() {
                     <div className="grid gap-6 lg:grid-cols-2">
                       {/* Top performers */}
                       <div className="rounded-lg border border-slate-200 p-4">
-                        <h3 className="text-sm font-semibold text-slate-600">Top performers</h3>
+                        <div className="text-sm text-slate-500">Average Score</div>
+                        <div className="text-3xl font-light text-sky-600">{detail.overall.avgPercent} %</div>
+                        <h3 className="mt-4 text-sm font-semibold text-slate-600">Top performers</h3>
                         {detail.topPerformers.length === 0 ? (
                           <p className="mt-3 text-sm text-slate-400">No results yet.</p>
                         ) : (
@@ -499,28 +502,8 @@ export default function TestAnalyticsPage() {
                         )}
                       </div>
 
-                      {/* % students vs marks distribution */}
-                      <div className="rounded-lg border border-slate-200 p-4">
-                        <h3 className="text-sm font-semibold text-slate-600">
-                          Students vs marks distribution
-                        </h3>
-                        <div className="mt-4 space-y-2">
-                          {detail.distribution.map((b) => (
-                            <div key={b.label} className="flex items-center gap-3 text-xs">
-                              <span className="w-16 shrink-0 text-slate-500">{b.label}</span>
-                              <div className="h-3 flex-1 overflow-hidden rounded bg-slate-100">
-                                <div
-                                  className="h-full bg-indigo-500"
-                                  style={{ width: `${b.percentOfStudents}%` }}
-                                />
-                              </div>
-                              <span className="w-24 shrink-0 text-right text-slate-500">
-                                {b.count} ({b.percentOfStudents}%)
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
+                      {/* Attempts marks distribution: % of students in each marks range */}
+                      <MarksDistribution scores={detail.resultSheet.map((r) => r.score)} />
                     </div>
                   </div>
                 )}
@@ -557,7 +540,34 @@ export default function TestAnalyticsPage() {
                           <option value="leastCorrect">Least correct</option>
                         </select>
                       </label>
+                      <div className="ml-auto inline-flex overflow-hidden rounded border border-slate-300 text-xs">
+                        {(["questions", "table"] as const).map((v) => (
+                          <button
+                            key={v}
+                            onClick={() => setQView(v)}
+                            className={`px-3 py-1 ${qView === v ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                          >
+                            {v === "questions" ? "Question view" : "Table view"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    {qView === "questions" ? (
+                      <div className="mt-3 space-y-3">
+                        {sortedQuestions.length === 0 ? (
+                          <p className="py-8 text-center text-sm text-slate-400">No question data.</p>
+                        ) : (
+                          sortedQuestions.map((q) => (
+                            <QuestionAnalyticsCard
+                              key={q.qId}
+                              q={q}
+                              onStudents={(kind) => setStudentsFor({ question: q, kind })}
+                              onSolution={() => setSolutionFor(q)}
+                            />
+                          ))
+                        )}
+                      </div>
+                    ) : (
                     <div className="mt-2 overflow-hidden rounded border border-slate-200">
                     <table className="w-full text-sm">
                       <thead>
@@ -641,6 +651,7 @@ export default function TestAnalyticsPage() {
                       </tbody>
                     </table>
                     </div>
+                    )}
                   </div>
                 )}
 
@@ -1461,6 +1472,134 @@ function Stat({ label, value }: { label: string; value: string | number }) {
     <div className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="text-xs font-medium uppercase tracking-wide text-slate-400">{label}</div>
       <div className="mt-1 text-2xl font-light text-slate-800">{value}</div>
+    </div>
+  );
+}
+
+// "Attempts Marks Distribution": the class's marks split into 5 equal ranges
+// (lowest to highest score), each bar the % of students in that range.
+function MarksDistribution({ scores }: { scores: number[] }) {
+  if (scores.length === 0)
+    return (
+      <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-400">No results yet.</div>
+    );
+  const lo = Math.floor(Math.min(...scores));
+  const hi = Math.ceil(Math.max(...scores));
+  const step = Math.max(1, Math.ceil((hi - lo + 1) / 5));
+  const bins = Array.from({ length: 5 }, (_, i) => ({ from: lo + i * step, to: lo + (i + 1) * step, n: 0 }));
+  for (const sc of scores) bins[Math.min(4, Math.floor((sc - lo) / step))].n++;
+  const used = bins;
+  const W = 330, H = 240, L = 30, T = 20, B = 40;
+  const bw = (W - L - 10) / used.length;
+  const yv = (v: number) => T + (1 - v / 100) * (H - T - B);
+  return (
+    <div className="rounded-lg border border-slate-200 p-4">
+      <h3 className="text-center text-sm font-semibold text-slate-700">Attempts Marks Distribution</h3>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full">
+        <text x={L} y={10} fontSize="12" fill="#0284c7">% students</text>
+        {[0, 20, 40, 60, 80, 100].map((v) => (
+          <g key={v}>
+            <line x1={L} x2={W - 10} y1={yv(v)} y2={yv(v)} stroke="#f1f5f9" />
+            <text x={L - 5} y={yv(v) + 3} textAnchor="end" fontSize="11" fill="#94a3b8">{v}</text>
+          </g>
+        ))}
+        {used.map((b, i) => {
+          const pct = Math.round((b.n / scores.length) * 10000) / 100;
+          const x0 = L + i * bw + bw * 0.15;
+          return (
+            <g key={i}>
+              <title>{`${b.n} student${b.n === 1 ? "" : "s"} scored ${b.from} to ${b.to - 1}`}</title>
+              <rect x={x0} y={yv(pct)} width={bw * 0.7} height={H - B - yv(pct)} fill="#3b82f6" rx={2} />
+              <text x={x0 + bw * 0.35} y={yv(pct) - 4} textAnchor="middle" fontSize="12" fill="#334155">{pct}%</text>
+              <text x={x0 + bw * 0.35} y={H - B + 14} textAnchor="middle" fontSize="12" fill="#475569">
+                {b.from} to {b.to - 1}
+              </text>
+            </g>
+          );
+        })}
+        <text x={W - 12} y={H - 6} textAnchor="end" fontSize="12" fill="#0284c7">Marks</text>
+      </svg>
+    </div>
+  );
+}
+
+// Question Analytics card: the question as printed, with how the class did on
+// it — correct / incorrect / partial counts (click one for the students and
+// their time on it), average time, and the solution.
+function QuestionAnalyticsCard({
+  q,
+  onStudents,
+  onSolution,
+}: {
+  q: PerQuestion;
+  onStudents: (kind: "correct" | "wrong") => void;
+  onSolution: () => void;
+}) {
+  const total = q.correct + q.incorrect + q.partial + q.ungraded + q.notAttempted || 1;
+  const seg = (n: number, c: string) => (n > 0 ? <div className={c} style={{ width: `${(n / total) * 100}%` }} /> : null);
+  return (
+    <div className="grid gap-4 rounded-lg border border-slate-200 p-4 md:grid-cols-[1fr_260px]">
+      <div className="min-w-0">
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span className="text-sm font-semibold text-slate-700">{q.label}.</span>
+          <span>
+            {q.section ? `${q.section} · ` : ""}
+            {q.type}
+          </span>
+        </div>
+        <div className="mt-1 text-sm text-slate-800">
+          {q.content ? <MathText>{q.content}</MathText> : <span className="text-slate-400">Question text not available.</span>}
+        </div>
+        {q.options.length > 0 && (
+          <div className="mt-2 space-y-1 text-sm">
+            {q.options.map((opt, i) => (
+              <div
+                key={i}
+                className={`flex gap-2 rounded px-2 py-0.5 ${q.correctIndexes.includes(String(i)) ? "bg-emerald-50 ring-1 ring-emerald-200" : ""}`}
+              >
+                <span className="text-slate-400">({String.fromCharCode(97 + i)})</span>
+                <MathText>{opt}</MathText>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="flex flex-col justify-center">
+        <div className="flex h-3 overflow-hidden rounded bg-slate-100">
+          {seg(q.correct, "bg-emerald-500")}
+          {seg(q.incorrect, "bg-red-500")}
+          {seg(q.partial, "bg-amber-400")}
+          {seg(q.notAttempted + q.ungraded, "bg-slate-300")}
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-x-3 text-xs">
+          <button
+            onClick={() => onStudents("correct")}
+            disabled={q.correctStudents.length === 0}
+            className="text-emerald-600 hover:underline disabled:no-underline"
+            title="See who answered correctly, with time taken"
+          >
+            {q.correct} correct
+          </button>
+          <button
+            onClick={() => onStudents("wrong")}
+            disabled={q.wrongStudents.length === 0}
+            className="text-red-500 hover:underline disabled:no-underline"
+            title="See who answered incorrectly, with time taken"
+          >
+            {q.incorrect} incorrect
+          </button>
+          <span className="text-amber-600">{q.partial} partial</span>
+          <span className="text-slate-400">{q.notAttempted} left</span>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+          <span>
+            {q.correctPercent}% correct · avg {fmtTime(q.avgTimeSec)}
+          </span>
+          <button onClick={onSolution} className="text-blue-600 hover:underline">
+            Solution
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

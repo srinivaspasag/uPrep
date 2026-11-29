@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession } from "@/lib/session";
@@ -153,7 +153,7 @@ export default function ProgramDetailPage() {
               text="No organizations are sharing this program yet."
             />
           )}
-          {tab === "analytics" && <ProgramAnalyticsTab programId={id} />}
+          {tab === "analytics" && <ProgramAnalyticsTab programId={id} programName={program?.name || ""} />}
           {tab === "marksheets" && <MarkSheetsTab programId={id} />}
         </main>
       </div>
@@ -793,7 +793,9 @@ type ProgramTest = {
   topperName: string | null;
   topperPercent: number | null;
   highPercent: number;
-  subjects: Record<string, { avg: number; high: number }>;
+  avgScore: number;
+  subjects: Record<string, { avg: number; high: number; avgScore: number; totalMarks: number }>;
+  topicStats: Record<string, { subject: string; avg: number; high: number; avgScore: number; totalMarks: number }>;
   topics: { subject: string; topics: string[] }[];
   groups: string[];
 };
@@ -818,7 +820,7 @@ type ProgramStudent = {
 // test with its topper. Scoped here to tests attempted by this program's
 // enrolled students (the join key programMemberships already uses
 // everywhere else), since there's no direct test<->program link.
-function ProgramAnalyticsTab({ programId }: { programId: string }) {
+function ProgramAnalyticsTab({ programId, programName }: { programId: string; programName: string }) {
   const [tests, setTests] = useState<ProgramTest[]>([]);
   const [students, setStudents] = useState<ProgramStudent[]>([]);
   const [studentCount, setStudentCount] = useState(0);
@@ -902,11 +904,12 @@ function ProgramAnalyticsTab({ programId }: { programId: string }) {
 
       {/* Every test: date, who took it, subjects with their topics, topper. */}
       <div className="mt-6 overflow-x-auto rounded border border-slate-200">
-        <table className="w-full min-w-[860px] text-sm">
+        <table className="w-full min-w-[960px] text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <th className="px-4 py-2 font-medium">Test</th>
               <th className="px-4 py-2 font-medium">Date</th>
+              <th className="px-4 py-2 font-medium">Program</th>
               <th className="px-4 py-2 font-medium">Center – Section</th>
               <th className="px-4 py-2 font-medium">Subjects &amp; topics</th>
               <th className="px-4 py-2 font-medium">Avg %</th>
@@ -920,11 +923,13 @@ function ProgramAnalyticsTab({ programId }: { programId: string }) {
                   <Link href={`/cmds/tests/analytics?testId=${t.id}`} className="font-medium text-blue-600 hover:underline">
                     {t.name}
                   </Link>
+                  <div className="text-xs text-red-500">Online</div>
                   <div className="text-xs text-slate-400">
                     {t.attempts} attempt{t.attempts === 1 ? "" : "s"} · {t.students} student{t.students === 1 ? "" : "s"}
                   </div>
                 </td>
                 <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">{new Date(t.date).toLocaleDateString()}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-600">{programName || "—"}</td>
                 <td className="px-4 py-2.5 text-xs text-slate-600">{t.groups.length ? t.groups.join(", ") : "—"}</td>
                 <td className="px-4 py-2.5 text-xs text-slate-600">
                   {(t.topics || []).map((g) => (
@@ -967,22 +972,40 @@ function ProgramAnalyticsTab({ programId }: { programId: string }) {
 // "Average Test Score" graph: class average % per test (area), optional
 // highest %, filtered by subject. Hover a point for the test's details.
 function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
+  const router = useRouter();
   const [subject, setSubject] = useState("all");
+  const [topic, setTopic] = useState("all");
   const [showHigh, setShowHigh] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   const subjects = Array.from(new Set(tests.flatMap((t) => Object.keys(t.subjects || {}))));
+  // Topics of the chosen subject (or of every subject), as tagged on the questions.
+  const topics = Array.from(
+    new Set(
+      tests.flatMap((t) =>
+        Object.entries(t.topicStats || {})
+          .filter(([, v]) => subject === "all" || v.subject === subject)
+          .map(([k]) => k)
+      )
+    )
+  ).sort();
   const pts = tests
     .map((t, i) => {
-      const f = subject === "all" ? { avg: t.avgPercent, high: t.highPercent } : t.subjects?.[subject];
-      return f ? { i, t, avg: f.avg, high: f.high } : null;
+      const f =
+        topic !== "all"
+          ? t.topicStats?.[topic]
+          : subject === "all"
+          ? { avg: t.avgPercent, high: t.highPercent, avgScore: t.avgScore, totalMarks: t.totalMarks }
+          : t.subjects?.[subject];
+      return f ? { i, t, avg: f.avg, high: f.high, avgScore: f.avgScore, totalMarks: f.totalMarks } : null;
     })
-    .filter((p): p is { i: number; t: ProgramTest; avg: number; high: number } => !!p);
-  const W = 720, H = 240, L = 40, R = 16, T = 14, B = 34;
+    .filter((p): p is { i: number; t: ProgramTest; avg: number; high: number; avgScore: number; totalMarks: number } => !!p);
+  const W = 560, H = 250, L = 40, R = 26, T = 14, B = 34;
   const n = pts.length;
   const x = (k: number) => (n > 1 ? L + (k * (W - L - R)) / (n - 1) : L + (W - L - R) / 2);
   const y = (v: number) => T + (1 - Math.max(0, Math.min(100, v)) / 100) * (H - T - B);
   const line = (key: "avg" | "high") => pts.map((p, k) => `${k ? "L" : "M"} ${x(k).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(" ");
   const area = n ? `${line("avg")} L ${x(n - 1).toFixed(1)} ${y(0)} L ${x(0).toFixed(1)} ${y(0)} Z` : "";
+  const openTest = (id: string) => router.push(`/cmds/tests/analytics?testId=${id}`);
 
   return (
     <div className="mt-4 rounded-lg border border-slate-200 p-4">
@@ -994,9 +1017,33 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
         </label>
         <label className="flex items-center gap-1.5">
           Subject
-          <select value={subject} onChange={(e) => setSubject(e.target.value)} className="rounded border border-slate-300 px-2 py-1 text-sm">
+          <select
+            value={subject}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              setTopic("all");
+            }}
+            className="rounded border border-slate-300 px-2 py-1 text-sm"
+          >
             <option value="all">All subjects</option>
             {subjects.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5">
+          Topic
+          <select
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            disabled={topics.length === 0}
+            className="max-w-[220px] rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50"
+            title={topics.length === 0 ? "No questions in these tests are tagged to a chapter" : ""}
+          >
+            <option value="all">All topics</option>
+            {topics.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -1009,7 +1056,7 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
         </span>
       </div>
       {n === 0 ? (
-        <p className="py-10 text-center text-sm text-slate-400">No tests with this subject.</p>
+        <p className="py-10 text-center text-sm text-slate-400">No tests with this {topic !== "all" ? "topic" : "subject"}.</p>
       ) : (
         <div className="relative mt-2 grid gap-4 lg:grid-cols-[1fr_260px]">
           <div className="relative">
@@ -1023,19 +1070,26 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
               {[0, 20, 40, 60, 80, 100].map((v) => (
                 <g key={v}>
                   <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#eef2f7" />
-                  <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill="#94a3b8">{v}</text>
+                  <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="12" fill="#94a3b8">{v}</text>
                 </g>
               ))}
-              <text x={12} y={(H - B) / 2} fontSize="10" fill="#94a3b8" textAnchor="middle" transform={`rotate(-90 12 ${(H - B) / 2})`}>% marks</text>
+              <text x={12} y={(H - B) / 2} fontSize="12" fill="#94a3b8" textAnchor="middle" transform={`rotate(-90 12 ${(H - B) / 2})`}>% marks</text>
               <path d={area} fill="url(#progAvgFill)" />
               <path d={line("avg")} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinejoin="round" />
               {showHigh && <path d={line("high")} fill="none" stroke="#059669" strokeWidth="2" strokeDasharray="5 4" />}
               {pts.map((p, k) => (
-                <g key={p.t.id} onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}>
+                <g
+                  key={p.t.id}
+                  onMouseEnter={() => setHover(k)}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => openTest(p.t.id)}
+                  className="cursor-pointer"
+                >
                   <rect x={x(k) - 14} y={T} width={28} height={H - T - B} fill="transparent" />
+                  {hover === k && <line x1={x(k)} x2={x(k)} y1={T} y2={H - B} stroke="#94a3b8" strokeWidth="1" />}
                   <circle cx={x(k)} cy={y(p.avg)} r={hover === k ? 6 : 4.5} fill="#fff" stroke="#6366f1" strokeWidth="2.5" />
                   {showHigh && <circle cx={x(k)} cy={y(p.high)} r={3} fill="#059669" />}
-                  <text x={x(k)} y={H - B + 16} textAnchor="middle" fontSize="10" fill="#94a3b8">Test {p.i + 1}</text>
+                  <text x={x(k)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#94a3b8">Test {p.i + 1}</text>
                 </g>
               ))}
             </svg>
@@ -1045,14 +1099,24 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
                 style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(pts[hover].avg) / H) * 100}%`, transform: "translate(-50%, -115%)" }}
               >
                 <div className="font-medium text-indigo-200">{pts[hover].t.name}</div>
-                <div className="mt-0.5 text-sm font-semibold">Average {pts[hover].avg}%</div>
-                <div className="text-[11px] text-slate-300">
-                  Highest {pts[hover].high}% · {pts[hover].t.students} student{pts[hover].t.students === 1 ? "" : "s"}
+                <div className="text-[11px] text-slate-400">
+                  Online Test{topic !== "all" ? ` · ${topic}` : subject !== "all" ? ` · ${subject}` : ""}
                 </div>
+                <div className="mt-0.5 text-sm font-semibold">Average {pts[hover].avg}%</div>
+                <div className="text-[11px] text-slate-200">
+                  ({pts[hover].avgScore}/{pts[hover].totalMarks} Marks)
+                </div>
+                {showHigh && <div className="text-[11px] text-emerald-300">Highest {pts[hover].high}%</div>}
+                <div className="mt-0.5 text-[11px] text-sky-300">Click to view test</div>
               </div>
             )}
           </div>
           <ol className="space-y-1 text-xs text-slate-600">
+            <li className="flex gap-2 font-semibold text-slate-500">
+              <span className="w-12 shrink-0">S.No</span>
+              <span>Test name</span>
+              <span className="ml-auto">Avg</span>
+            </li>
             {pts.map((p) => (
               <li key={p.t.id} className="flex gap-2">
                 <span className="w-12 shrink-0 text-slate-400">Test {p.i + 1}</span>
