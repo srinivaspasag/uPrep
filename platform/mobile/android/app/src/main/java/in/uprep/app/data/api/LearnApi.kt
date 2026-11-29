@@ -138,6 +138,41 @@ data class AnalyticsResponse(
     val error: String? = null
 )
 
+// --- One test's report — matches GET /api/tests/{id}/report (platform/web
+// lib/testReport.ts). Numbers are Double: scores and percentages can be
+// fractional (e.g. 59.2), which Gson refuses to read into an Int.
+data class ReportTestInfo(val id: String = "", val name: String = "", val totalMarks: Double = 0.0, val totalQuestions: Int = 0, val durationMin: Int = 0)
+data class ReportTopper(val score: Double = 0.0, val attempted: Int = 0, val accuracy: Double = 0.0, val percent: Double = 0.0)
+data class ReportOverall(
+    val rank: Int = 0, val totalStudents: Int = 0, val score: Double = 0.0, val totalMarks: Double = 0.0,
+    val percent: Double = 0.0, val timeSec: Long = 0, val attempts: Int = 0,
+    val correct: Int = 0, val partial: Int = 0, val wrong: Int = 0, val left: Int = 0, val ungraded: Int = 0,
+    val attempted: Int = 0, val accuracy: Double = 0.0, val classAvg: Double = 0.0, val topper: ReportTopper? = null
+)
+data class ReportSection(
+    val name: String = "", val score: Double = 0.0, val totalMarks: Double = 0.0, val percent: Double = 0.0,
+    val totalQuestions: Int = 0, val correct: Int = 0, val partial: Int = 0, val wrong: Int = 0, val left: Int = 0,
+    val rank: Int = 0, val timeSec: Long = 0, val accuracy: Double = 0.0
+)
+data class ReportTopic(val section: String = "", val name: String = "", val score: Double = 0.0, val total: Int = 0, val correct: Int = 0, val wrong: Int = 0, val left: Int = 0)
+data class ReportRankRow(val rank: Int = 0, val name: String = "", val memberId: String = "", val score: Double = 0.0, val percent: Double = 0.0, val isMe: Boolean = false)
+data class ReportQuestion(
+    val num: Int = 0, val id: String = "", val section: String = "", val topic: String = "", val type: String = "",
+    val content: String = "", val options: List<String> = emptyList(), val chosen: List<String> = emptyList(),
+    val correct: List<String> = emptyList(), val verdict: String = "", val marks: Double = 0.0, val timeSec: Long = 0,
+    val solution: String = ""
+)
+data class TestReportResponse(
+    val test: ReportTestInfo? = null,
+    val overall: ReportOverall? = null,
+    val sections: List<ReportSection> = emptyList(),
+    val topics: List<ReportTopic> = emptyList(),
+    val ranklist: List<ReportRankRow> = emptyList(),
+    val questions: List<ReportQuestion> = emptyList(),
+    val hidden: Boolean = false,
+    val error: String? = null
+)
+
 // --- Recent Activity — matches app/api/learn/activity/route.ts exactly ---
 data class ActivityFeedItem(val type: String, val title: String, val detail: String?, val at: Long)
 data class ActivityResponse(val feed: List<ActivityFeedItem> = emptyList(), val error: String? = null)
@@ -187,6 +222,9 @@ interface LearnApi {
 
     @GET("/api/learn/analytics")
     suspend fun analytics(): Response<AnalyticsResponse>
+
+    @GET("/api/tests/{id}/report")
+    suspend fun testReport(@Path("id") id: String): Response<TestReportResponse>
 
     @GET("/api/learn/activity")
     suspend fun activity(): Response<ActivityResponse>
