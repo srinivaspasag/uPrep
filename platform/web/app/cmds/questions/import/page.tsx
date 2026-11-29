@@ -19,6 +19,7 @@ import {
   splitQuestionBlocks,
 } from "@/lib/questionImport";
 import { PDF_TEST_KEY, readPdfTestSettings, type PdfTestSettings } from "@/lib/pdfTest";
+import ChapterSelect, { useChapterSource, useLoadChapters } from "@/components/ChapterSelect";
 
 // Bulk-import many single-correct MCQs at once from a pasted question bank +
 // answer key (the common coaching-institute PDF/Word format: "1] question
@@ -51,6 +52,7 @@ type ParsedRow = {
   // "PHYSICS - SECTION A" — shown in review, saved as subject + tag.
   section?: string;
   subject?: string; // from the paper's subject heading (PHYSICS / CHEMISTRY / …)
+  chapterId?: string; // chapter picked for this question in review (overrides "tag all")
 };
 
 // Consecutive questions with the same subject heading become one section.
@@ -113,12 +115,20 @@ export default function BulkImportQuestionsPage() {
   // picture-only fields opened for text editing, keyed "row:field"
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [step, setStep] = useState<"input" | "review" | "done">("input");
+  // Per-question chapter tagging in review (topic-wise analytics need it).
+  const chapterSrc = useChapterSource(step === "review");
   // Create Test → "From a question paper (PDF)": every question is ticked;
   // the ticked ones become the test (lib/pdfTest).
   const [forTest, setForTest] = useState<PdfTestSettings | null>(null);
   const [excluded, setExcluded] = useState<Set<number>>(new Set()); // by card position (numbers can restart per section)
   const [marks, setMarks] = useState({ positive: 4, negative: 1 });
   const [subjectName, setSubjectName] = useState("");
+  // The subject a question's chapters come from: its paper heading, else the
+  // subject picked in "Tag all imported questions".
+  const rowSubject = (r: ParsedRow) => r.subject || sectionInfo(r.section)?.subject || subjectName || "";
+  useLoadChapters(chapterSrc, (rows || []).map(rowSubject));
+  const setSectionChapter = (section: string | undefined, chapterId: string) =>
+    setRows((prev) => (prev ? prev.map((x) => ((x.section || "") === (section || "") ? { ...x, chapterId } : x)) : prev));
   const [createdTest, setCreatedTest] = useState<{ id: string; name: string; count: number } | null>(null);
   // Question Preparation: ?prep=<plan>.<part> — imported questions count
   // toward that faculty's part of the plan.
@@ -340,7 +350,7 @@ export default function BulkImportQuestionsPage() {
               numericAnswers: [v],
               solution: r.solution.trim() || undefined,
               difficulty,
-              boardIds: boardIds.length ? boardIds : undefined,
+              boardIds: r.chapterId ? [r.chapterId] : boardIds.length ? boardIds : undefined,
               ...sectionFields,
               subject: subj || undefined,
               prep: prepRef || undefined,
@@ -381,7 +391,7 @@ export default function BulkImportQuestionsPage() {
             correct: [correctIdx],
             solution: r.solution.trim() || undefined,
             difficulty,
-            boardIds: boardIds.length ? boardIds : undefined,
+            boardIds: r.chapterId ? [r.chapterId] : boardIds.length ? boardIds : undefined,
             ...sectionFields,
             subject: subj || undefined,
             prep: prepRef || undefined,
@@ -718,12 +728,33 @@ export default function BulkImportQuestionsPage() {
             </div>
           )}
 
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-indigo-50 px-4 py-2.5 text-sm text-indigo-900 ring-1 ring-indigo-100">
+            <span className="font-medium">
+              Chapters tagged: {rows.filter((r) => r.chapterId).length} of {rows.length}
+            </span>
+            <span className="text-indigo-700/80">
+              — pick each question&apos;s chapter (top right of every question) so students get topic-wise analysis.
+              {chapterSrc.error ? ` (${chapterSrc.error})` : ""}
+            </span>
+          </div>
+
           {rows.map((r, i) => (
             <Fragment key={i}>
             {r.section && (i === 0 || rows[i - 1].section !== r.section) && (
-              <h2 className="border-b-2 border-indigo-200 pb-2 pt-6 text-center text-lg font-semibold tracking-wide text-indigo-800">
-                {sectionInfo(r.section)?.label}
-              </h2>
+              <div className="pt-6">
+                <h2 className="border-b-2 border-indigo-200 pb-2 text-center text-lg font-semibold tracking-wide text-indigo-800">
+                  {sectionInfo(r.section)?.label}
+                </h2>
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-500">
+                  Set one chapter for all questions in this section:
+                  <ChapterSelect
+                    groups={chapterSrc.groupsFor(rowSubject(r))}
+                    value=""
+                    placeholder="Choose chapter…"
+                    onChange={(id) => id && setSectionChapter(r.section, id)}
+                  />
+                </div>
+              </div>
             )}
             <div
               className={`rounded-xl bg-white p-5 ring-1 ${r.parseOk ? "ring-black/5" : "ring-2 ring-amber-300"} ${
@@ -761,6 +792,12 @@ export default function BulkImportQuestionsPage() {
                       </span>
                     )
                   )}
+                  <ChapterSelect
+                    groups={chapterSrc.groupsFor(rowSubject(r))}
+                    value={r.chapterId || ""}
+                    onChange={(id) => updateRow(i, { chapterId: id || undefined })}
+                    className="max-w-[220px]"
+                  />
                   <button onClick={() => removeRow(i)} className="text-xs text-slate-400 hover:text-red-500">
                     Remove
                   </button>
