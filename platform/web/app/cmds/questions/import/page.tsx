@@ -63,8 +63,12 @@ export default function BulkImportQuestionsPage() {
   const [marks, setMarks] = useState({ positive: 4, negative: 1 });
   const [subjectName, setSubjectName] = useState("");
   const [createdTest, setCreatedTest] = useState<{ id: string; name: string; count: number } | null>(null);
+  // Question Preparation: ?prep=<plan>.<part> — imported questions count
+  // toward that faculty's part of the plan.
+  const [prepRef, setPrepRef] = useState("");
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("forTest")) setForTest(readPdfTestSettings());
+    setPrepRef(new URLSearchParams(window.location.search).get("prep") || "");
   }, []);
   const toggleInclude = (num: number) =>
     setExcluded((prev) => {
@@ -267,6 +271,7 @@ export default function BulkImportQuestionsPage() {
               solution: r.solution.trim() || undefined,
               difficulty,
               boardIds: boardIds.length ? boardIds : undefined,
+              prep: prepRef || undefined,
             }),
           });
           const d = await res.json();
@@ -305,6 +310,7 @@ export default function BulkImportQuestionsPage() {
             solution: r.solution.trim() || undefined,
             difficulty,
             boardIds: boardIds.length ? boardIds : undefined,
+            prep: prepRef || undefined,
           }),
         });
         const d = await res.json();
@@ -798,6 +804,14 @@ export default function BulkImportQuestionsPage() {
                 open the test
               </Link>
               .
+            </p>
+          )}
+          {prepRef && (
+            <p className="mt-2 text-sm text-slate-500">
+              These questions count toward your part of the plan.{" "}
+              <Link href={`/cmds/prep/${prepRef.split(".")[0]}`} className="text-blue-600 hover:underline">
+                Back to the plan
+              </Link>
             </p>
           )}
           {result.errors.length > 0 && (

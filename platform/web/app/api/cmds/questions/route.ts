@@ -6,6 +6,7 @@ import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent } from "@/lib/roles";
 import { normalizeDifficulty } from "@/lib/difficulty";
+import { addToPart, canWorkOnPart, parsePrepRef, PREP } from "@/lib/questionPrep";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ type AddQuestionBody = {
   subject?: string;
   boardIds?: string[];
   folderId?: string;
+  prep?: string; // "planId.partId" — counts toward that faculty's part of a Question Preparation plan
 };
 
 // Author a CMDS question directly into Mongo (`cmdsquestions`) in the shape the
@@ -107,6 +109,12 @@ export async function POST(req: NextRequest) {
       timeCreated: now,
       lastUpdated: now,
     });
+    const ref = parsePrepRef(b.prep);
+    if (ref) {
+      const plan: any = await db.collection(PREP).findOne({ _id: new ObjectId(ref.planId), orgId, recordState: "ACTIVE" });
+      const part = plan?.parts?.find((p: any) => p.id === ref.partId);
+      if (canWorkOnPart(session, part)) await addToPart(db, ref.planId, ref.partId, [_id.toHexString()]);
+    }
     return NextResponse.json({ id: _id.toHexString(), ok: true, type });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed to add question" }, { status: 500 });
