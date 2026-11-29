@@ -5,6 +5,7 @@ import { DEFAULT_ORG_ID } from "@/lib/config";
 import { sessionFromReq } from "@/lib/server-session";
 import { isStaff } from "@/lib/roles";
 import { examLockResponse } from "@/lib/examLock";
+import { airaThinking, answerWithin, needsAiReply } from "@/lib/aiTutor";
 
 export const dynamic = "force-dynamic";
 
@@ -75,22 +76,23 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       .collection("discussions")
       .updateOne({ _id: toId(id) as any }, { $inc: { views: 1 } });
 
-    // AI Tutor answers awaiting teacher review (status: "pending_review",
-    // see lib/aiTutor.ts) are held back from this public view until
-    // approved — but the client needs to tell "genuinely pending review"
-    // apart from "Aira never answered at all" (a Groq failure), since those
-    // look identical if all we return is the filtered answers list.
-    const [answers, aiPending] = await Promise.all([
-      db
-        .collection("comments")
-        .find({ entityId: id, entityType: "DISCUSSION", recordState: "ACTIVE", status: { $ne: "pending_review" } })
-        .sort({ timeCreated: 1 })
-        .limit(200)
-        .toArray(),
-      db
-        .collection("comments")
-        .findOne({ entityId: id, entityType: "DISCUSSION", recordState: "ACTIVE", userId: "ai-tutor", status: "pending_review" }),
-    ]);
+    // Every reply in order. Aira's not-sure answers (status pending_review)
+    // are shown too, with a warning, while a teacher checks them.
+    const answers: any[] = await db
+      .collection("comments")
+      .find({ entityId: id, entityType: "DISCUSSION", recordState: "ACTIVE" })
+      .sort({ timeCreated: 1 })
+      .limit(200)
+      .toArray();
+    // thinking: Aira is answering now; failed: Aira owes a reply but its
+    // last try failed (or never ran) — the page offers "Try again".
+    const owes = needsAiReply(doc, answers);
+    const st = doc.aiState || {};
+    const aiStatus = !owes
+      ? "idle"
+      : airaThinking(id) || (st.state === "thinking" && Date.now() - (st.since || 0) < 3 * 60000)
+      ? "thinking"
+      : "failed";
 
     const boardIds: string[] = Array.isArray(doc.boardIds) ? doc.boardIds.filter(Boolean) : [];
     const orgId = doc.contentSrc?.id || DEFAULT_ORG_ID;
@@ -98,7 +100,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
     return NextResponse.json({
       relatedContent,
-      aiPending: !!aiPending,
+      aiPending: false, // older app versions: not-sure answers are no longer hidden
+      aiStatus,
       doubt: {
         id: String(doc._id),
         name: doc.name || "(untitled doubt)",
@@ -118,7 +121,9 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
         userName: a.userName || "Member",
         timeCreated: a.timeCreated ?? 0,
         isAi: a.userId === "ai-tutor",
+        isMine: a.userId === session.id,
         steps: a.aiMeta?.steps || null,
+        lowConfidence: a.userId === "ai-tutor" && a.aiMeta?.confidence !== "high",
       })),
     });
   } catch (e: any) {
@@ -165,16 +170,23 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       timeCreated: now,
       lastUpdated: now,
     });
+    const isAsker = doubt.userId === session.id;
     await db.collection("discussions").updateOne(
       { _id: toId(id) as any },
-      { $inc: { comments: 1 }, $set: { lastUpdated: now, state: "ANSWERED" } }
+      { $inc: { comments: 1 }, $set: { lastUpdated: now, ...(isAsker ? {} : { state: "ANSWERED" }) } }
     );
+    // The student's own message is a follow-up question: Aira replies,
+    // keeping the whole conversation in mind (waits up to 8 s, else the
+    // reply appears on the page when ready).
+    const aira = isAsker ? await answerWithin(db, id, "detailed", 8000) : undefined;
 
     return NextResponse.json({
       id: _id.toHexString(),
       content,
       userName,
       timeCreated: now,
+      isMine: true,
+      aira,
     });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed to post answer" }, { status: 500 });
