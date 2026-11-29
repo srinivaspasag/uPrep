@@ -152,8 +152,8 @@ private fun AnswerBubble(answer: DoubtAnswer) {
                 Spacer(Modifier.height(8.dp))
                 steps.forEachIndexed { i, step ->
                     Column(Modifier.padding(top = 6.dp)) {
-                        Text("Step ${i + 1}: ${step.title}", style = MaterialTheme.typography.labelMedium)
-                        Text(step.body, style = MaterialTheme.typography.bodySmall)
+                        Text("Step ${i + 1}: ${plainAnswer(step.title)}", style = MaterialTheme.typography.labelMedium)
+                        Text(plainAnswer(step.body), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
