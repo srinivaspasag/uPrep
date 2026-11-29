@@ -191,6 +191,12 @@ export function parseAnswerKey(text: string): Record<number, string> {
 
   // Spreadsheet / table rows first: they are unambiguous.
   for (const line of text.split(/\r?\n/)) {
+    // typed / pasted "21] 52", "21. 52", "21) -0.5", "21 - 52" (one per line)
+    const typed = line.trim().match(/^(\d{1,3})\s*[\].):\-]?\s*\(?(-?\d+(?:\.\d+)?)\)?$/);
+    if (typed && !line.includes("\t")) {
+      map[parseInt(typed[1], 10)] = typed[2];
+      continue;
+    }
     if (!line.includes("\t") && !line.includes(",")) continue;
     const cells = line.split(/\t|,/).map((c) => c.trim()).filter(Boolean);
     if (cells.length < 2 || !/^\d{1,3}$/.test(cells[0])) continue;
@@ -276,6 +282,12 @@ export function parseAnswerKeySections(text: string): Record<number, string>[] {
 export function parseNumericKey(text: string): Record<number, string> {
   const map: Record<number, string> = {};
   for (const line of text.split(/\r?\n/)) {
+    // typed / pasted "21] 52", "21. 52", "21) -0.5", "21 - 52" (one per line)
+    const typed = line.trim().match(/^(\d{1,3})\s*[\].):\-]?\s*\(?(-?\d+(?:\.\d+)?)\)?$/);
+    if (typed && !line.includes("\t")) {
+      map[parseInt(typed[1], 10)] = typed[2];
+      continue;
+    }
     if (!line.includes("\t") && !line.includes(",")) continue;
     const cells = line.split(/\t|,/).map((c) => c.trim()).filter(Boolean);
     if (cells.length < 2 || !/^\d{1,3}$/.test(cells[0])) continue;

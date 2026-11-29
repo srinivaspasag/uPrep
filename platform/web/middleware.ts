@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth-session";
-import { isStaff } from "@/lib/roles";
+import { isAdminOnlyRequest, isAdminProfile, isStaff } from "@/lib/roles";
 import { APP_HOST, instituteSlugFromHost } from "@/lib/tenant-host";
 
 // Access gate for the institute console — the direct analogue of the legacy
@@ -54,6 +54,11 @@ export async function middleware(req: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
+
+  // Who-has-access changes (people, programs/sections, enrolments, institute
+  // settings) are admin-only; teachers manage content and see analytics.
+  if (isApi && isAdminOnlyRequest(req.nextUrl.pathname, req.method) && !isAdminProfile(session.profile))
+    return NextResponse.json({ error: "Only institute admins can do this." }, { status: 403 });
 
   return NextResponse.next();
 }

@@ -35,7 +35,7 @@ function fileBase(testName: string): string {
   return `${testName.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "Test"} - Result Sheet`;
 }
 
-function save(blob: Blob, filename: string) {
+export function save(blob: Blob, filename: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -46,7 +46,7 @@ function save(blob: Blob, filename: string) {
 }
 
 // Logo as a PNG data URL (any format the browser can show — jpeg, webp…).
-async function loadLogo(url: string): Promise<{ dataUrl: string; w: number; h: number } | null> {
+export async function loadLogo(url: string): Promise<{ dataUrl: string; w: number; h: number } | null> {
   if (!url) return null;
   try {
     const blob = await (await fetch(url)).blob();

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import LmsShell from "@/components/LmsShell";
 import BoardPicker from "@/components/BoardPicker";
+import { photoMarkdown, readQuestionFile, useVoiceRecorder } from "@/components/AskInputs";
 
 type StateFilter = "open" | "resolved";
 
@@ -155,7 +156,7 @@ export default function DoubtsLayout({ children }: { children: React.ReactNode }
                       )}
                       <span className="shrink-0 text-[10px] text-[#8890A1]">{timeAgo(d.timeCreated)}</span>
                     </div>
-                    <div className="mt-0.5 truncate text-sm font-medium text-[#16233D]">{d.name}</div>
+                    <div className="mt-0.5 truncate text-sm font-medium text-[#16233D]">{d.name.replace(/\$+([^$]*)\$+/g, "$1").replace(/\\(int|frac|sqrt|sum|pi|theta|alpha|beta|times|cdot)/g, (_, w) => ({ int: "∫", frac: "", sqrt: "√", sum: "∑", pi: "π", theta: "θ", alpha: "α", beta: "β", times: "×", cdot: "·" } as any)[w])}</div>
                   </Link>
                 );
               })
@@ -205,11 +206,15 @@ function AskDoubtModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Voice input for the question field — same pattern as the follow-up
-  // composer in [id]/page.tsx.
-  const [isListening, setIsListening] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  // Voice: record → the server writes it out → it lands in the question box
+  // to check before sending (any browser, phone or desktop).
+  const voice = useVoiceRecorder(
+    (t) => setName((prev) => (prev.trim() ? prev.trim() + " " : "") + t),
+    (m) => setError(m)
+  );
+  const isListening = voice.state === "recording";
+  const voiceSupported = voice.supported;
+  const toggleListening = voice.toggle;
 
   // Photo / PDF / Word doc of a question — another way to fill in the
   // question field, same idea as voice input above. The server reads it
@@ -226,20 +231,17 @@ function AskDoubtModal({
     setFileReading(true);
     setError(null);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/learn/doubts/extract-file", { method: "POST", body: fd });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok || d.error) {
-        setError(d.error || "Couldn't read that file.");
+      const d = await readQuestionFile(file);
+      if ("error" in d) {
+        setError(d.error);
         return;
       }
-      const text = d.text || "";
+      const text = d.text;
       setName(text);
       // Straight to the guided answer — no extra click. Aira already
       // re-shows the transcribed text as the doubt's title afterward, so a
       // bad OCR read is still visible, just not blocking the ask.
-      await submit(text);
+      await submit(text, d.imageUrl);
     } catch {
       setError("Couldn't read that file — please try again or type your question.");
     } finally {
@@ -247,48 +249,11 @@ function AskDoubtModal({
     }
   }
 
-  useEffect(() => {
-    const SpeechRecognitionCtor =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognitionCtor) return;
-
-    const recognition = new SpeechRecognitionCtor();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = "en-IN";
-    recognition.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      setName(transcript);
-    };
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
-
-    recognitionRef.current = recognition;
-    setVoiceSupported(true);
-
-    return () => recognition.abort();
-  }, []);
-
-  function toggleListening() {
-    const recognition = recognitionRef.current;
-    if (!recognition) return;
-    if (isListening) {
-      recognition.stop();
-    } else {
-      setName("");
-      recognition.start();
-      setIsListening(true);
-    }
-  }
-
   // questionOverride lets a caller submit immediately with text that hasn't
   // landed in `name` state yet (React state updates aren't synchronous) —
   // used by the file-upload flow below, which auto-submits the moment Aira
   // finishes reading the file rather than waiting for a second click.
-  async function submit(questionOverride?: string) {
+  async function submit(questionOverride?: string, imageUrl?: string | null) {
     const question = (questionOverride ?? name).trim();
     if (!question) {
       setError("Please enter your question.");
@@ -301,7 +266,8 @@ function AskDoubtModal({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: question,
-        content: content.trim(),
+        // the photo is kept with the doubt so it shows in the chat
+        content: [content.trim(), photoMarkdown(imageUrl || null)].filter(Boolean).join("\n\n"),
         subject: subject.trim(),
         boardIds,
         mode,
@@ -342,7 +308,7 @@ function AskDoubtModal({
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={isListening ? "Listening…" : fileReading ? "Reading file…" : "e.g. How do I find the derivative of sin(x²)?"}
+            placeholder={isListening ? "Listening… tap the mic again when done" : voice.state === "working" ? "Writing out what you said…" : fileReading ? "Reading file…" : "e.g. How do I find the derivative of sin(x²)?"}
             disabled={fileReading}
             className="w-full rounded-lg border border-[#D9D6C9] px-3 py-2.5 pr-16 text-sm text-[#16233D] outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 disabled:bg-[#F8F7F3]"
             autoFocus

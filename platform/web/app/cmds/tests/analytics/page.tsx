@@ -1023,6 +1023,56 @@ export default function TestAnalyticsPage() {
 // real AIR is a genuine cross-institute aggregation only available for tests
 // shared platform-wide via CMDS to multiple institutes, which doesn't apply
 // to institute-authored tests. See app/api/cmds/tests/analytics/route.ts.
+// Shareable report for parents: this test, or all the student's tests
+// (progress report), as PDF / Excel / Word — lib/parentReport.
+function ParentReportButtons({ userId, testId }: { userId: string; testId: string }) {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  async function run(scope: "test" | "all", kind: "pdf" | "excel" | "word") {
+    setBusy(scope + kind);
+    setErr("");
+    try {
+      const qs = new URLSearchParams({ userId });
+      if (scope === "test") qs.set("testId", testId);
+      const d = await (await fetch(`/api/cmds/tests/analytics/student?${qs}`)).json();
+      if (d.error) throw new Error(d.error);
+      const { downloadParentReport } = await import("@/lib/parentReport");
+      await downloadParentReport(d, scope, kind);
+    } catch (e: any) {
+      setErr(e?.message || "Couldn't make the report");
+    } finally {
+      setBusy("");
+    }
+  }
+  const btn = (scope: "test" | "all", kind: "pdf" | "excel" | "word", label: string) => (
+    <button
+      onClick={() => run(scope, kind)}
+      disabled={!!busy}
+      className="rounded border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+    >
+      {busy === scope + kind ? "Preparing…" : label}
+    </button>
+  );
+  return (
+    <div className="mt-4 rounded-md bg-slate-50 p-3 ring-1 ring-slate-200">
+      <div className="text-sm font-medium text-slate-700">Report for parents</div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span className="w-24">This test:</span>
+        {btn("test", "pdf", "PDF")}
+        {btn("test", "excel", "Excel")}
+        {btn("test", "word", "Word")}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span className="w-24">All tests:</span>
+        {btn("all", "pdf", "PDF")}
+        {btn("all", "excel", "Excel")}
+        {btn("all", "word", "Word")}
+      </div>
+      {err && <p className="mt-2 text-xs text-red-600">{err}</p>}
+    </div>
+  );
+}
+
 function StudentDetailModal({
   testId,
   loading,
@@ -1075,6 +1125,8 @@ function StudentDetailModal({
                 </div>
               </div>
             </div>
+
+            <ParentReportButtons userId={student.userId} testId={testId} />
             <p className="mt-1 text-center text-[11px] text-slate-400">Rank within this institute's test-takers.</p>
             <div className="mt-2 flex justify-center gap-4">
               <a

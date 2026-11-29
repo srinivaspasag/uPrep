@@ -6,6 +6,8 @@ import AnswerText from "@/components/AnswerText";
 import GuidedAnswer, { type AnswerStep } from "@/components/GuidedAnswer";
 import RelatedContent, { AiraRecommendedVideo, type RelatedItem } from "@/components/RelatedContent";
 import { AiraAvatar } from "../layout";
+import MathText from "@/components/MathText";
+import { CameraIcon, photoMarkdown, readQuestionFile, useVoiceRecorder } from "@/components/AskInputs";
 
 type Answer = {
   id: string;
@@ -13,7 +15,9 @@ type Answer = {
   userName: string;
   timeCreated: number;
   isAi?: boolean;
+  isMine?: boolean;
   steps?: AnswerStep[] | null;
+  lowConfidence?: boolean;
 };
 type Doubt = {
   id: string;
@@ -46,7 +50,7 @@ export default function DoubtConversationPage() {
   const [doubt, setDoubt] = useState<Doubt | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [relatedContent, setRelatedContent] = useState<RelatedItem[]>([]);
-  const [aiPending, setAiPending] = useState(false);
+  const [aiStatus, setAiStatus] = useState<"idle" | "thinking" | "failed">("idle");
   const [loading, setLoading] = useState(true);
   const [recommendedPlaying, setRecommendedPlaying] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -55,90 +59,75 @@ export default function DoubtConversationPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const res = await fetch(`/api/learn/doubts/${id}`);
-    const data = await res.json();
-    setDoubt(data.doubt || null);
-    setAnswers(data.answers || []);
-    setRelatedContent(data.relatedContent || []);
-    setAiPending(!!data.aiPending);
-    setLoading(false);
-  }, [id]);
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setLoading(true);
+      const res = await fetch(`/api/learn/doubts/${id}`);
+      const data = await res.json().catch(() => ({}));
+      if (data.doubt || !quiet) {
+        setDoubt(data.doubt || null);
+        setAnswers(data.answers || []);
+        setRelatedContent(data.relatedContent || []);
+        setAiStatus(data.aiStatus || "idle");
+      }
+      if (!quiet) setLoading(false);
+    },
+    [id]
+  );
+
+  // While Aira is thinking, check every 3 s until the answer is in.
+  useEffect(() => {
+    if (aiStatus !== "thinking") return;
+    const t = setInterval(() => load(true), 3000);
+    return () => clearInterval(t);
+  }, [aiStatus, load]);
 
   async function retryAira() {
     setRetrying(true);
     setRetryError(null);
+    setAiStatus("thinking");
     const res = await fetch(`/api/learn/doubts/${id}/ai-answer`, { method: "POST" });
     const data = await res.json().catch(() => ({}));
     setRetrying(false);
-    if (!res.ok) {
-      setRetryError(data.error || "Aira still couldn't answer this one.");
-      return;
-    }
-    if (data.pending) {
-      setAiPending(true);
-    } else {
-      setAnswers((prev) =>
-        prev.some((a) => a.id === data.id)
-          ? prev
-          : [...prev, { id: data.id, content: data.content, userName: data.userName, timeCreated: data.timeCreated, isAi: true, steps: data.steps || null }]
-      );
-    }
+    if (!res.ok && !data.thinking) setRetryError(data.error || "Aira still couldn't answer this one.");
+    await load(true);
   }
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // Voice input for the reply box. Uses the browser's built-in speech
-  // recognition (Chrome/Edge only) — no external API, no extra dependency.
-  const [isListening, setIsListening] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  // Voice: record → written out by the server → into the reply box.
+  const voice = useVoiceRecorder(
+    (t) => setReply((prev) => (prev.trim() ? prev.trim() + " " : "") + t),
+    (m) => setError(m)
+  );
+  const isListening = voice.state === "recording";
+  const voiceSupported = voice.supported;
+  const toggleListening = voice.toggle;
 
-  useEffect(() => {
-    const SpeechRecognitionCtor =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognitionCtor) return; // Firefox/Safari: mic button just won't render.
-
-    const recognition = new SpeechRecognitionCtor();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = "en-IN";
-
-    recognition.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      setReply(transcript);
-    };
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
-
-    recognitionRef.current = recognition;
-    setVoiceSupported(true);
-
-    return () => recognition.abort();
-  }, []);
-
-  function toggleListening() {
-    const recognition = recognitionRef.current;
-    if (!recognition) return;
-    if (isListening) {
-      recognition.stop();
-    } else {
-      setReply("");
-      recognition.start();
-      setIsListening(true);
-    }
+  // A photo as a follow-up: read into text, sent with the photo.
+  const photoRef = useRef<HTMLInputElement>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  async function sendPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setPhotoBusy(true);
+    setError(null);
+    const d = await readQuestionFile(file);
+    setPhotoBusy(false);
+    if ("error" in d) return setError(d.error);
+    await postAnswer([reply.trim(), d.text, photoMarkdown(d.imageUrl)].filter(Boolean).join("\n\n"));
   }
 
   // Aira's answer, computed early (before the loading/not-found guards
   // below) so the read-aloud effect has a stable hook order every render.
-  const aiAnswer = answers.find((a) => a.isAi);
-  const isGuided = !!aiAnswer?.steps && aiAnswer.steps.length > 1;
+  // The first answer gets the full step-by-step view; later ones are
+  // follow-up replies in the conversation. Read-aloud uses the latest.
+  const firstAi = answers.find((a) => a.isAi);
+  const aiAnswer = [...answers].reverse().find((a) => a.isAi);
+  const isGuided = !!firstAi?.steps && firstAi.steps.length > 1 && aiAnswer?.id === firstAi?.id;
 
   const [ttsSupported, setTtsSupported] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -238,14 +227,15 @@ export default function DoubtConversationPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiAnswer?.id, ttsSupported]);
 
-  async function postAnswer() {
-    if (!reply.trim()) return;
+  async function postAnswer(override?: string) {
+    const text = (override ?? reply).trim();
+    if (!text) return;
     setSaving(true);
     setError(null);
     const res = await fetch(`/api/learn/doubts/${id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: reply.trim() }),
+      body: JSON.stringify({ content: text }),
     });
     setSaving(false);
     if (!res.ok) {
@@ -254,8 +244,9 @@ export default function DoubtConversationPage() {
       return;
     }
     const created = await res.json();
-    setAnswers((prev) => [...prev, created]);
+    setAnswers((prev) => [...prev, { ...created, isMine: true }]);
     setReply("");
+    await load(true);
   }
 
   if (loading) {
@@ -265,12 +256,71 @@ export default function DoubtConversationPage() {
     return <div className="flex h-full items-center justify-center text-sm text-[#8890A1]">This doubt could not be found.</div>;
   }
 
-  const humanAnswers = answers.filter((a) => !a.isAi);
+  // Everything after Aira's first answer, in order: the student's
+  // follow-ups, Aira's replies, teachers' replies.
+  const later = firstAi ? answers.filter((a) => a.id !== firstAi.id && a.timeCreated >= firstAi.timeCreated) : answers;
+  const before = firstAi ? answers.filter((a) => a.id !== firstAi.id && a.timeCreated < firstAi.timeCreated) : [];
+  const notSure = (
+    <div className="mt-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 ring-1 ring-amber-200">
+      ⚠ Aira isn&apos;t fully sure about this — please check with your teacher.
+    </div>
+  );
+  const thinkingBubble = (
+    <div className="mt-5 flex items-start gap-2.5" data-testid="aira-thinking">
+      <AiraAvatar />
+      <div className="rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm text-[#8890A1] shadow-sm">
+        Aira is thinking<span className="animate-pulse">…</span>
+      </div>
+    </div>
+  );
+  const failedBox = (
+    <div className="mt-2">
+      <p className="text-sm text-[#8890A1]">Aira couldn&apos;t answer just now — please try again.</p>
+      <button
+        onClick={retryAira}
+        disabled={retrying}
+        className="mt-2 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60"
+      >
+        {retrying ? "Asking Aira…" : "Try again"}
+      </button>
+      {retryError && <p className="mt-1.5 text-xs text-red-500">{retryError}</p>}
+    </div>
+  );
+  const bubble = (a: Answer) =>
+    a.isMine && !a.isAi ? (
+      <div key={a.id} className="mt-5 flex justify-end">
+        <MathText className="block max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white [&_img]:rounded-lg [&_img]:bg-white">{a.content}</MathText>
+      </div>
+    ) : a.isAi ? (
+      <div key={a.id} className="mt-5 flex items-start gap-2.5" data-testid="aira-reply">
+        <AiraAvatar />
+        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">
+          <span className="text-sm font-semibold text-[#16233D]">Aira</span>
+          <AnswerText className="mt-1 text-sm leading-relaxed text-[#3E4A63]">{a.steps?.length === 1 ? a.steps[0].body : a.content}</AnswerText>
+          {a.lowConfidence && notSure}
+        </div>
+      </div>
+    ) : (
+      <div key={a.id} className="mt-5 flex items-start gap-2.5">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EDEEE9] text-xs font-semibold text-[#3E4A63]">
+          {(a.userName || "U").charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="font-semibold text-[#16233D]">{a.userName}</span>
+            <span className="text-xs text-[#8890A1]">{timeAgo(a.timeCreated)}</span>
+          </div>
+          <AnswerText className="mt-1 text-sm leading-relaxed text-[#3E4A63]">{a.content}</AnswerText>
+        </div>
+      </div>
+    );
+  // first-answer guided view
+  const firstGuided = !!firstAi?.steps && firstAi.steps.length > 1;
   // Only Guided answers get the explicit "Aira recommends" callout — a
   // single real video pulled from the same grounded relatedContentFor()
   // lookup as the strip below, not generated by the model. Pulled out of
   // the strip so it isn't shown twice.
-  const recommendedVideo = isGuided ? relatedContent.find((i) => i.type === "VIDEO") : null;
+  const recommendedVideo = firstGuided ? relatedContent.find((i) => i.type === "VIDEO") : null;
   const remainingContent = recommendedVideo ? relatedContent.filter((i) => i.id !== recommendedVideo.id) : relatedContent;
 
   return (
@@ -282,11 +332,12 @@ export default function DoubtConversationPage() {
           {/* Question, as a chat bubble on the right — this is "your message". */}
           <div className="mt-4 flex justify-end">
             <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white">
-              <div className="font-medium">{doubt.name}</div>
-              {doubt.content && <div className="mt-1 whitespace-pre-wrap text-white/80">{doubt.content}</div>}
+              <MathText className="block font-medium">{doubt.name}</MathText>
+              {doubt.content && <MathText className="mt-1 block whitespace-pre-wrap text-white/80 [&_img]:rounded-lg [&_img]:bg-white">{doubt.content}</MathText>}
             </div>
           </div>
           {doubt.subject && <div className="mt-1.5 text-right text-[11px] text-[#8890A1]">{doubt.subject}</div>}
+          {before.map(bubble)}
 
           {/* Aira's reply. */}
           <div className="mt-5 flex items-start gap-2.5">
@@ -314,10 +365,10 @@ export default function DoubtConversationPage() {
                   </button>
                 )}
               </div>
-              {aiAnswer ? (
-                isGuided ? (
+              {firstAi ? (
+                firstGuided ? (
                   <div className="mt-2">
-                    <GuidedAnswer steps={aiAnswer.steps!} />
+                    <GuidedAnswer steps={firstAi.steps!} />
                     {recommendedVideo && (
                       <AiraRecommendedVideo
                         item={recommendedVideo}
@@ -328,48 +379,30 @@ export default function DoubtConversationPage() {
                   </div>
                 ) : (
                   <AnswerText className="mt-2 text-sm leading-relaxed text-[#3E4A63]">
-                    {aiAnswer.steps?.[0]?.body || aiAnswer.content}
+                    {firstAi.steps?.[0]?.body || firstAi.content}
                   </AnswerText>
                 )
-              ) : aiPending ? (
-                <p className="mt-2 text-sm text-[#8890A1]">
-                  Aira wasn't confident enough to answer this one directly — it's been sent to a teacher to take a
-                  look. Check back soon, or a teacher may reply below in the meantime.
+              ) : aiStatus === "thinking" ? (
+                <p className="mt-2 text-sm text-[#8890A1]" data-testid="aira-thinking">
+                  Aira is thinking<span className="animate-pulse">…</span>
                 </p>
+              ) : aiStatus !== "failed" ? (
+                <p className="mt-2 text-sm text-[#8890A1]">Aira will answer here.</p>
               ) : (
-                <div className="mt-2">
-                  <p className="text-sm text-[#8890A1]">Aira had trouble answering this one — worth trying again.</p>
-                  <button
-                    onClick={retryAira}
-                    disabled={retrying}
-                    className="mt-2 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60"
-                  >
-                    {retrying ? "Asking Aira…" : "Try again"}
-                  </button>
-                  {retryError && <p className="mt-1.5 text-xs text-red-500">{retryError}</p>}
-                </div>
+                failedBox
               )}
+              {firstAi?.lowConfidence && notSure}
               <RelatedContent items={remainingContent} />
             </div>
           </div>
 
-          {/* Human/teacher replies, if any. */}
-          {humanAnswers.length > 0 && (
-            <div className="mt-5 space-y-3">
-              {humanAnswers.map((a) => (
-                <div key={a.id} className="flex items-start gap-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EDEEE9] text-xs font-semibold text-[#3E4A63]">
-                    {(a.userName || "U").charAt(0).toUpperCase()}
-                  </span>
-                  <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="font-semibold text-[#16233D]">{a.userName}</span>
-                      <span className="text-xs text-[#8890A1]">{timeAgo(a.timeCreated)}</span>
-                    </div>
-                    <AnswerText className="mt-1 text-sm leading-relaxed text-[#3E4A63]">{a.content}</AnswerText>
-                  </div>
-                </div>
-              ))}
+          {/* The rest of the conversation: follow-ups and replies, in order. */}
+          {later.map(bubble)}
+          {firstAi && aiStatus === "thinking" && thinkingBubble}
+          {firstAi && aiStatus === "failed" && (
+            <div className="mt-5 flex items-start gap-2.5">
+              <AiraAvatar />
+              <div className="rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">{failedBox}</div>
             </div>
           )}
         </div>
@@ -388,9 +421,19 @@ export default function DoubtConversationPage() {
               }
             }}
             rows={1}
-            placeholder={isListening ? "Listening…" : "Ask a follow-up or add a reply…"}
+            placeholder={isListening ? "Listening… tap the mic again when done" : voice.state === "working" ? "Writing out what you said…" : photoBusy ? "Reading your photo…" : "Ask Aira a follow-up question…"}
             className="max-h-32 flex-1 resize-none rounded-2xl border border-[#D9D6C9] px-4 py-2.5 text-sm text-[#16233D] outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
           />
+          <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={sendPhoto} data-testid="followup-photo" />
+          <button
+            type="button"
+            onClick={() => photoRef.current?.click()}
+            disabled={photoBusy || saving}
+            title="Ask with a photo"
+            className="shrink-0 rounded-full bg-[#EDEEE9] p-2.5 text-[#3E4A63] transition hover:bg-[#e2e0d5] disabled:opacity-50"
+          >
+            <CameraIcon />
+          </button>
           {voiceSupported && (
             <button
               type="button"
@@ -411,7 +454,7 @@ export default function DoubtConversationPage() {
             </button>
           )}
           <button
-            onClick={postAnswer}
+            onClick={() => postAnswer()}
             disabled={saving || !reply.trim()}
             className="shrink-0 rounded-full bg-[#e8443b] px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-900/10 transition hover:bg-[#d33c34] disabled:opacity-60"
           >

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId, Long } from "mongodb";
 import { getDb } from "@/lib/mongo";
+import { normalizeCategoryCode } from "@/lib/testCategories";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveOrgId } from "@/lib/org-scope";
 import { resolveCourseCatalog, catalogOwnerOrgs } from "@/lib/grants";
@@ -156,6 +157,7 @@ type SectionInput = {
 type CreateTestBody = {
   name?: string;
   code?: string;
+  category?: string; // Test Category code (DT/WT/MT/GT/…), lib/testCategories
   sectionName?: string;
   durationMin?: number;
   positive?: number;
@@ -353,6 +355,7 @@ export async function POST(req: NextRequest) {
       type: "TEST",
       mode: "ONLINE",
       code,
+      category: normalizeCategoryCode(body.category || "") || null,
       attempts: Long.fromNumber(0),
       published: true,
       password: (body.password || "").trim() || null,
