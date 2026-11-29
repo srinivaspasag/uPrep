@@ -969,8 +969,14 @@ function ProgramAnalyticsTab({ programId, programName }: { programId: string; pr
   );
 }
 
-// "Average Test Score" graph: class average % per test (area), optional
-// highest %, filtered by subject. Hover a point for the test's details.
+// "Average Test Score": the class average % of every test (area), optional
+// highest % line, filtered by subject / topic. Styled per the data-viz method:
+// a soft tinted card with a white plot panel, solid hairline grid, 2px lines,
+// ringed markers, a 10% wash under the average, a snapping crosshair with one
+// tooltip for both series, a legend plus direct end labels, and the test list
+// beside it as the table view (every value readable without hovering).
+const AVG_BLUE = "#257de0";
+const HIGH_ORANGE = "#f47230";
 function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
   const router = useRouter();
   const [subject, setSubject] = useState("all");
@@ -978,7 +984,6 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
   const [showHigh, setShowHigh] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   const subjects = Array.from(new Set(tests.flatMap((t) => Object.keys(t.subjects || {}))));
-  // Topics of the chosen subject (or of every subject), as tagged on the questions.
   const topics = Array.from(
     new Set(
       tests.flatMap((t) =>
@@ -999,23 +1004,32 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
       return f ? { i, t, avg: f.avg, high: f.high, avgScore: f.avgScore, totalMarks: f.totalMarks } : null;
     })
     .filter((p): p is { i: number; t: ProgramTest; avg: number; high: number; avgScore: number; totalMarks: number } => !!p);
-  const W = 560, H = 250, L = 40, R = 26, T = 14, B = 34;
+
+  const W = 600, H = 340, L = 44, R = 70, T = 18, B = 36;
   const n = pts.length;
   const x = (k: number) => (n > 1 ? L + (k * (W - L - R)) / (n - 1) : L + (W - L - R) / 2);
   const y = (v: number) => T + (1 - Math.max(0, Math.min(100, v)) / 100) * (H - T - B);
-  const line = (key: "avg" | "high") => pts.map((p, k) => `${k ? "L" : "M"} ${x(k).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(" ");
-  const area = n ? `${line("avg")} L ${x(n - 1).toFixed(1)} ${y(0)} L ${x(0).toFixed(1)} ${y(0)} Z` : "";
+  const path = (key: "avg" | "high") => pts.map((p, k) => `${k ? "L" : "M"} ${x(k).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(" ");
+  const area = n ? `${path("avg")} L ${x(n - 1).toFixed(1)} ${y(0)} L ${x(0).toFixed(1)} ${y(0)} Z` : "";
   const openTest = (id: string) => router.push(`/cmds/tests/analytics?testId=${id}`);
+  const overall = n ? Math.round((pts.reduce((s, p) => s + p.avg, 0) / n) * 10) / 10 : 0;
+  const last = n ? pts[n - 1] : null;
+  const scope = topic !== "all" ? topic : subject !== "all" ? subject : "All subjects";
+  const pick = (k: number | null) => setHover(k);
+
+  const select = "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none";
 
   return (
-    <div className="mt-4 rounded-lg border border-slate-200 p-4">
-      <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600">
-        <h3 className="font-semibold text-slate-700">Average Test Score</h3>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={showHigh} onChange={(e) => setShowHigh(e.target.checked)} />
-          Show highest
-        </label>
-        <label className="flex items-center gap-1.5">
+    <div className="mt-4 overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 shadow-sm">
+      {/* header: title + the one row of filters */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-sky-100/80 px-5 py-4">
+        <div className="mr-auto">
+          <h3 className="text-base font-semibold text-slate-800">Average Test Score</h3>
+          <p className="text-xs text-slate-500">
+            Class average % on every test · {scope}
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-600">
           Subject
           <select
             value={subject}
@@ -1023,7 +1037,7 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
               setSubject(e.target.value);
               setTopic("all");
             }}
-            className="rounded border border-slate-300 px-2 py-1 text-sm"
+            className={select}
           >
             <option value="all">All subjects</option>
             {subjects.map((s) => (
@@ -1033,13 +1047,13 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-2 text-sm text-slate-600">
           Topic
           <select
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             disabled={topics.length === 0}
-            className="max-w-[220px] rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50"
+            className={`${select} max-w-[200px] disabled:opacity-50`}
             title={topics.length === 0 ? "No questions in these tests are tagged to a chapter" : ""}
           >
             <option value="all">All topics</option>
@@ -1050,83 +1064,184 @@ function AverageScoreGraph({ tests }: { tests: ProgramTest[] }) {
             ))}
           </select>
         </label>
-        <span className="ml-auto flex items-center gap-3 text-xs text-slate-400">
-          <span className="flex items-center gap-1"><span className="h-2 w-4 rounded bg-indigo-400" />Average</span>
-          {showHigh && <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-emerald-600" />Highest</span>}
-        </span>
+        <button
+          onClick={() => setShowHigh((v) => !v)}
+          className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition ${
+            showHigh ? "border-orange-200 bg-orange-50 text-orange-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          }`}
+          aria-pressed={showHigh}
+        >
+          <span className="h-0.5 w-4 rounded" style={{ background: HIGH_ORANGE }} />
+          Show highest
+        </button>
       </div>
+
       {n === 0 ? (
-        <p className="py-10 text-center text-sm text-slate-400">No tests with this {topic !== "all" ? "topic" : "subject"}.</p>
+        <p className="py-14 text-center text-sm text-slate-400">No tests with this {topic !== "all" ? "topic" : "subject"}.</p>
       ) : (
-        <div className="relative mt-2 grid gap-4 lg:grid-cols-[1fr_260px]">
-          <div className="relative">
-            <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
+        <div className="grid items-start gap-4 p-4 lg:grid-cols-[1fr_290px]">
+          {/* plot panel */}
+          <div className="relative rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-100">
+            <div className="flex items-center gap-4 px-1 text-xs text-slate-500">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm" style={{ background: AVG_BLUE }} />
+                Class average
+              </span>
+              {showHigh && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-0.5 w-4 rounded" style={{ background: HIGH_ORANGE }} />
+                  Highest
+                </span>
+              )}
+              <span className="ml-auto">
+                Overall <b className="text-slate-800">{overall}%</b>
+              </span>
+            </div>
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              className="mt-1 w-full"
+              role="img"
+              aria-label={`Average test score, ${scope}`}
+              onMouseLeave={() => pick(null)}
+            >
               <defs>
-                <linearGradient id="progAvgFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#818cf8" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#818cf8" stopOpacity="0.05" />
+                <linearGradient id="avgWash" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={AVG_BLUE} stopOpacity="0.18" />
+                  <stop offset="100%" stopColor={AVG_BLUE} stopOpacity="0.02" />
                 </linearGradient>
               </defs>
               {[0, 20, 40, 60, 80, 100].map((v) => (
                 <g key={v}>
-                  <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#eef2f7" />
-                  <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="12" fill="#94a3b8">{v}</text>
+                  <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#c2c2c2" : "#eef1f5"} strokeWidth="1" />
+                  <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="#666" style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {v}%
+                  </text>
                 </g>
               ))}
-              <text x={12} y={(H - B) / 2} fontSize="12" fill="#94a3b8" textAnchor="middle" transform={`rotate(-90 12 ${(H - B) / 2})`}>% marks</text>
-              <path d={area} fill="url(#progAvgFill)" />
-              <path d={line("avg")} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinejoin="round" />
-              {showHigh && <path d={line("high")} fill="none" stroke="#059669" strokeWidth="2" strokeDasharray="5 4" />}
+              <path d={area} fill="url(#avgWash)" />
+              {showHigh && <path d={path("high")} fill="none" stroke={HIGH_ORANGE} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />}
+              <path d={path("avg")} fill="none" stroke={AVG_BLUE} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+              {hover !== null && pts[hover] && (
+                <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="#94a3b8" strokeWidth="1" />
+              )}
               {pts.map((p, k) => (
-                <g
-                  key={p.t.id}
-                  onMouseEnter={() => setHover(k)}
-                  onMouseLeave={() => setHover(null)}
-                  onClick={() => openTest(p.t.id)}
-                  className="cursor-pointer"
-                >
-                  <rect x={x(k) - 14} y={T} width={28} height={H - T - B} fill="transparent" />
-                  {hover === k && <line x1={x(k)} x2={x(k)} y1={T} y2={H - B} stroke="#94a3b8" strokeWidth="1" />}
-                  <circle cx={x(k)} cy={y(p.avg)} r={hover === k ? 6 : 4.5} fill="#fff" stroke="#6366f1" strokeWidth="2.5" />
-                  {showHigh && <circle cx={x(k)} cy={y(p.high)} r={3} fill="#059669" />}
-                  <text x={x(k)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#94a3b8">Test {p.i + 1}</text>
+                <g key={p.t.id}>
+                  {showHigh && <circle cx={x(k)} cy={y(p.high)} r={hover === k ? 5.5 : 4} fill={HIGH_ORANGE} stroke="#fff" strokeWidth="2" />}
+                  <circle cx={x(k)} cy={y(p.avg)} r={hover === k ? 6.5 : 5} fill={AVG_BLUE} stroke="#fff" strokeWidth="2" />
+                  <text x={x(k)} y={H - B + 20} textAnchor="middle" fontSize="12" fill={hover === k ? "#191919" : "#666"} fontWeight={hover === k ? 600 : 400}>
+                    Test {p.i + 1}
+                  </text>
                 </g>
               ))}
+              {/* direct end labels */}
+              {last && (() => {
+                // keep the two end labels apart when the lines end close together
+                const ya = y(last.avg) + 4;
+                let yh = y(last.high) + 4;
+                if (showHigh && Math.abs(yh - ya) < 15) yh = ya - 15;
+                return (
+                  <>
+                    <text x={x(n - 1) + 10} y={ya} fontSize="12" fontWeight="600" fill="#191919">
+                      {last.avg}%
+                    </text>
+                    {showHigh && (
+                      <text x={x(n - 1) + 10} y={yh} fontSize="12" fill="#666">
+                        Highest
+                      </text>
+                    )}
+                  </>
+                );
+              })()}
+              {/* hit areas: one column per test, snapping the crosshair */}
+              {pts.map((p, k) => {
+                const half = n > 1 ? (W - L - R) / (n - 1) / 2 : (W - L - R) / 2;
+                return (
+                  <rect
+                    key={`hit-${p.t.id}`}
+                    x={x(k) - half}
+                    y={T}
+                    width={half * 2}
+                    height={H - T - B + 24}
+                    fill="transparent"
+                    className="cursor-pointer"
+                    onMouseEnter={() => pick(k)}
+                    onFocus={() => pick(k)}
+                    onClick={() => openTest(p.t.id)}
+                    tabIndex={0}
+                    aria-label={`${p.t.name}: average ${p.avg}%`}
+                  />
+                );
+              })}
             </svg>
             {hover !== null && pts[hover] && (
               <div
-                className="pointer-events-none absolute z-10 rounded bg-slate-800 px-3 py-2 text-center text-xs text-white shadow-lg"
-                style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(pts[hover].avg) / H) * 100}%`, transform: "translate(-50%, -115%)" }}
+                className="pointer-events-none absolute z-10 w-56 rounded-xl bg-slate-900/95 px-3.5 py-3 text-xs text-white shadow-xl ring-1 ring-black/10"
+                style={
+                  // beside the hovered point, never on top of it
+                  x(hover) / W < 0.55
+                    ? { left: `calc(${(x(hover) / W) * 100}% + 18px)`, top: 40 }
+                    : { left: `calc(${(x(hover) / W) * 100}% - 18px)`, top: 40, transform: "translateX(-100%)" }
+                }
               >
-                <div className="font-medium text-indigo-200">{pts[hover].t.name}</div>
-                <div className="text-[11px] text-slate-400">
-                  Online Test{topic !== "all" ? ` · ${topic}` : subject !== "all" ? ` · ${subject}` : ""}
+                <div className="truncate font-medium text-sky-200">{pts[hover].t.name}</div>
+                <div className="text-[11px] text-slate-400">Online Test · {new Date(pts[hover].t.date).toLocaleDateString()}</div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="h-0.5 w-3 rounded" style={{ background: AVG_BLUE }} />
+                  <span className="text-lg font-semibold">{pts[hover].avg}%</span>
+                  <span className="text-slate-300">average</span>
                 </div>
-                <div className="mt-0.5 text-sm font-semibold">Average {pts[hover].avg}%</div>
-                <div className="text-[11px] text-slate-200">
-                  ({pts[hover].avgScore}/{pts[hover].totalMarks} Marks)
+                <div className="pl-5 text-slate-300">
+                  {pts[hover].avgScore}/{pts[hover].totalMarks} marks · {pts[hover].t.students} students
                 </div>
-                {showHigh && <div className="text-[11px] text-emerald-300">Highest {pts[hover].high}%</div>}
-                <div className="mt-0.5 text-[11px] text-sky-300">Click to view test</div>
+                {showHigh && (
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="h-0.5 w-3 rounded" style={{ background: HIGH_ORANGE }} />
+                    <span className="font-semibold">{pts[hover].high}%</span>
+                    <span className="text-slate-300">highest</span>
+                  </div>
+                )}
+                <div className="mt-2 text-[11px] text-sky-300">Click to view test →</div>
               </div>
             )}
           </div>
-          <ol className="space-y-1 text-xs text-slate-600">
-            <li className="flex gap-2 font-semibold text-slate-500">
-              <span className="w-12 shrink-0">S.No</span>
-              <span>Test name</span>
-              <span className="ml-auto">Avg</span>
-            </li>
-            {pts.map((p) => (
-              <li key={p.t.id} className="flex gap-2">
-                <span className="w-12 shrink-0 text-slate-400">Test {p.i + 1}</span>
-                <Link href={`/cmds/tests/analytics?testId=${p.t.id}`} className="truncate hover:text-blue-600 hover:underline">
-                  {p.t.name}
-                </Link>
-                <span className="ml-auto shrink-0 font-medium">{p.avg}%</span>
-              </li>
-            ))}
-          </ol>
+
+          {/* test list (the table view) */}
+          <div className="rounded-xl bg-white/80 p-3 shadow-sm ring-1 ring-slate-100">
+            <div className="flex px-1 pb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <span className="w-8">No.</span>
+              <span>Test</span>
+              <span className="ml-auto">Avg{showHigh ? " · High" : ""}</span>
+            </div>
+            <ol className="max-h-[340px] space-y-0.5 overflow-y-auto">
+              {pts.map((p, k) => (
+                <li key={p.t.id}>
+                  <Link
+                    href={`/cmds/tests/analytics?testId=${p.t.id}`}
+                    onMouseEnter={() => pick(k)}
+                    onMouseLeave={() => pick(null)}
+                    className={`block rounded-lg px-1 py-1.5 transition ${hover === k ? "bg-sky-50" : "hover:bg-slate-50"}`}
+                  >
+                    <div className="flex items-center gap-2 text-xs">
+                      <span
+                        className={`flex h-5 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold ${
+                          hover === k ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {p.i + 1}
+                      </span>
+                      <span className="min-w-0 truncate text-slate-700">{p.t.name}</span>
+                      <span className="ml-auto shrink-0 tabular-nums font-semibold text-slate-800">
+                        {p.avg}%{showHigh && <span className="font-normal text-slate-500"> · {p.high}%</span>}
+                      </span>
+                    </div>
+                    <div className="ml-8 mt-1 h-1 rounded-full bg-sky-100">
+                      <div className="h-1 rounded-full" style={{ width: `${Math.max(0, Math.min(100, p.avg))}%`, background: AVG_BLUE }} />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
       )}
     </div>
