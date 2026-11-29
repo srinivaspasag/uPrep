@@ -138,13 +138,13 @@ export default function StudentAnalyticsPage() {
 
         <div className="mt-6 flex gap-6">
           <aside className="w-[280px] shrink-0">
-            <div className="rounded border border-slate-200">
-              <div className="border-b border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-200 bg-slate-50/70 px-3 py-2.5">
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search name or ID…"
-                  className="w-full rounded border border-slate-300 px-2 py-1 text-sm outline-none focus:border-slate-500"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm shadow-sm outline-none focus:border-blue-400"
                 />
               </div>
               {listLoading ? (
@@ -159,17 +159,36 @@ export default function StudentAnalyticsPage() {
                     <li key={s.userId}>
                       <button
                         onClick={() => open(s.userId)}
-                        className={`block w-full border-b border-slate-100 px-4 py-2.5 text-left hover:bg-slate-50 ${
-                          selected === s.userId ? "bg-indigo-50" : ""
+                        className={`block w-full border-b border-slate-100 px-3 py-2.5 text-left transition hover:bg-slate-50 ${
+                          selected === s.userId ? "bg-sky-50" : ""
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium text-slate-700">{s.name}</span>
-                          <span className={`text-xs font-semibold ${tone(s.avgPercent)}`}>{s.avgPercent}%</span>
-                        </div>
-                        <div className="mt-0.5 text-xs text-slate-400">
-                          {s.memberId ? `${s.memberId} · ` : ""}
-                          {s.testsTaken} test{s.testsTaken === 1 ? "" : "s"}
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-semibold ${
+                              selected === s.userId ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {initials(s.name)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-medium text-slate-800">{s.name}</div>
+                            <div className="text-xs text-slate-500">
+                              {s.memberId ? `${s.memberId} · ` : ""}
+                              {s.testsTaken} test{s.testsTaken === 1 ? "" : "s"}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${
+                              s.avgPercent >= 75
+                                ? "bg-emerald-50 text-emerald-800"
+                                : s.avgPercent >= 40
+                                ? "bg-slate-100 text-slate-700"
+                                : "bg-red-50 text-red-700"
+                            }`}
+                          >
+                            {s.avgPercent}%
+                          </span>
                         </div>
                       </button>
                     </li>
@@ -212,7 +231,7 @@ function StudentReport({
   if (tests.length === 0) {
     return (
       <div>
-        <Header detail={detail} />
+        <StudentHero detail={detail} />
         <div className="mt-6 rounded border border-dashed border-slate-200 py-14 text-center text-sm text-slate-400">
           {student.name} has not finished any test yet.
         </div>
@@ -220,112 +239,14 @@ function StudentReport({
     );
   }
 
-  const chartH = 150;
-  const barW = Math.max(22, Math.min(48, Math.floor(620 / tests.length) - 10));
-  const step = barW + 10;
-
   return (
-    <div className="space-y-6">
-      <Header detail={detail} />
+    <div className="space-y-5">
+      <StudentHero detail={detail} />
+      <AnswerSplit correct={overall.correct} wrong={overall.wrong} left={overall.left} />
+      <TrendChart tests={tests} name={student.name} />
+      {subjects.length > 0 && <SubjectMeters subjects={subjects} />}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Tests taken" value={overall.testsTaken} />
-        <Stat label="Average %" value={`${overall.avgPercent}%`} sub={`Class avg ${overall.classAvgPercent}%`} />
-        <Stat label="Best / Lowest" value={`${overall.bestPercent}% / ${overall.lowestPercent}%`} />
-        <Stat label="Best rank" value={overall.bestRank ?? "—"} sub={`Avg percentile ${overall.avgPercentile}`} />
-        <Stat label="Accuracy" value={`${overall.accuracy}%`} sub="Correct of answered" />
-        <Stat label="Correct" value={overall.correct} tone="text-emerald-600" />
-        <Stat label="Wrong" value={overall.wrong} tone="text-red-500" />
-        <Stat label="Left" value={overall.left} sub={`Total time ${fmtTime(overall.totalTimeSec)}`} />
-      </div>
-
-      {/* Score % per test vs the class average. */}
-      <div className="rounded-lg border border-slate-200 p-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-600">Performance trend</h3>
-          <div className="flex items-center gap-4 text-xs text-slate-500">
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-indigo-400" /> {student.name}
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-0.5 w-4 bg-amber-500" /> Class average
-            </span>
-          </div>
-        </div>
-        <div className="mt-3 overflow-x-auto">
-          <svg width={Math.max(620, tests.length * step)} height={chartH + 36}>
-            {[0, 50, 100].map((g) => (
-              <line
-                key={g}
-                x1={0}
-                x2={Math.max(620, tests.length * step)}
-                y1={chartH - (g / 100) * chartH}
-                y2={chartH - (g / 100) * chartH}
-                className="stroke-slate-100"
-              />
-            ))}
-            {tests.map((t, i) => {
-              const h = (Math.min(100, t.percent) / 100) * chartH;
-              const x = i * step;
-              const cy = chartH - (Math.min(100, t.classAvgPercent) / 100) * chartH;
-              return (
-                <g key={t.testId}>
-                  <title>
-                    {t.name}: {t.percent}% (class avg {t.classAvgPercent}%), rank {t.rank}/{t.totalStudents}
-                  </title>
-                  <rect x={x} y={chartH - h} width={barW} height={Math.max(1, h)} rx={3} className="fill-indigo-400" />
-                  <line x1={x - 3} x2={x + barW + 3} y1={cy} y2={cy} strokeWidth={2} className="stroke-amber-500" />
-                  <text x={x + barW / 2} y={chartH - h - 5} textAnchor="middle" className="fill-slate-600 text-[10px]">
-                    {t.percent}%
-                  </text>
-                  <text x={x + barW / 2} y={chartH + 14} textAnchor="middle" className="fill-slate-400 text-[10px]">
-                    {new Date(t.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                  </text>
-                  <text x={x + barW / 2} y={chartH + 27} textAnchor="middle" className="fill-slate-400 text-[10px]">
-                    #{t.rank}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      </div>
-
-      {subjects.length > 0 && (
-        <div className="rounded-lg border border-slate-200 p-4">
-          <h3 className="text-sm font-semibold text-slate-600">Subject-wise performance (all tests)</h3>
-          <div className="mt-3 space-y-2.5">
-            {subjects.map((s) => (
-              <div key={s.name} className="grid grid-cols-[140px_1fr_220px] items-center gap-3 text-sm">
-                <span className="truncate font-medium text-slate-700" title={s.name}>
-                  {s.name}
-                </span>
-                <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full ${
-                      s.percent >= 75 ? "bg-emerald-500" : s.percent >= 40 ? "bg-indigo-400" : "bg-red-400"
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, s.percent))}%` }}
-                  />
-                </div>
-                <span className="text-xs text-slate-500">
-                  <span className={`font-semibold ${tone(s.percent)}`}>{s.percent}%</span> · {s.score}/{s.totalMarks} ·{" "}
-                  <span className="text-emerald-600">{s.correct}C</span> <span className="text-red-500">{s.wrong}W</span>{" "}
-                  <span className="text-slate-400">{s.left}L</span>
-                </span>
-              </div>
-            ))}
-          </div>
-          {subjects.length > 1 && (
-            <p className="mt-3 text-xs text-slate-500">
-              Strongest: <span className="font-medium text-emerald-700">{subjects[0].name}</span> · Needs work:{" "}
-              <span className="font-medium text-red-600">{subjects[subjects.length - 1].name}</span>
-            </p>
-          )}
-        </div>
-      )}
-
-      <div className="overflow-x-auto rounded border border-slate-200">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -433,32 +354,280 @@ function TestRowView({ t, userId, open, toggle }: { t: TestRow; userId: string; 
   );
 }
 
-function Header({ detail }: { detail: Detail }) {
+
+// ------------------------------------------------------------ visual pieces
+// Same visual language as Program Analytics / Overall Performance (data-viz
+// method): tinted header card, one hero figure, a tall segmented bar for the
+// answer split, a line chart for the trend (validated blue/orange pair),
+// meter list for subjects; values in text inks, hover on every mark.
+const SA_BLUE = "#257de0";
+const SA_ORANGE = "#f47230";
+
+const initials = (name: string) =>
+  name
+    .replace(/[^A-Za-z ]/g, " ")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase() || "?";
+
+function StudentHero({ detail }: { detail: Detail }) {
   const s = detail.student;
+  const o = detail.overall;
+  const delta = Math.round((o.avgPercent - o.classAvgPercent) * 10) / 10;
+  const facts: [string, string][] = [
+    ["Tests taken", String(o.testsTaken)],
+    ["Best rank", o.bestRank !== null ? `#${o.bestRank}` : "—"],
+    ["Avg percentile", String(o.avgPercentile)],
+    ["Accuracy", `${o.accuracy}%`],
+    ["Best / lowest", `${o.bestPercent}% / ${o.lowestPercent}%`],
+    ["Total time", fmtTime(o.totalTimeSec)],
+  ];
   return (
-    <div className="flex items-start justify-between">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-800">{s.name}</h2>
-        <p className="text-xs text-slate-400">
-          {[s.memberId, s.contactNumber, s.email].filter(Boolean).join(" · ") || "—"}
-        </p>
+    <div className="overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 shadow-sm">
+      <div className="flex flex-wrap items-start gap-4 p-5">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-lg font-semibold text-white shadow-sm">
+          {initials(s.name)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-xl font-semibold text-slate-900">{s.name}</h2>
+          <p className="text-sm text-slate-500">{[s.memberId, s.contactNumber, s.email].filter(Boolean).join(" · ") || "—"}</p>
+        </div>
+        <div className="text-right">
+          <div className="text-xs text-slate-500">Average score</div>
+          <div className="text-5xl font-semibold tracking-tight text-slate-900">{o.avgPercent}%</div>
+          <div className="mt-1 flex items-center justify-end gap-1.5 text-sm">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                delta >= 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-red-50 text-red-700 ring-1 ring-red-200"
+              }`}
+            >
+              {delta >= 0 ? "▲" : "▼"} {Math.abs(delta)} pts
+            </span>
+            <span className="text-slate-500">vs class avg {o.classAvgPercent}%</span>
+          </div>
+        </div>
+        <button
+          onClick={() => window.print()}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 print:hidden"
+        >
+          Print report
+        </button>
       </div>
-      <button
-        onClick={() => window.print()}
-        className="rounded border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 print:hidden"
-      >
-        Print report
-      </button>
+      <div className="grid grid-cols-2 gap-px border-t border-sky-100/80 bg-sky-100/60 sm:grid-cols-3 lg:grid-cols-6">
+        {facts.map(([k, v]) => (
+          <div key={k} className="bg-white/70 px-4 py-3">
+            <div className="text-xs text-slate-500">{k}</div>
+            <div className="mt-0.5 text-lg font-semibold text-slate-900">{v}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-function Stat({ label, value, sub, tone: t }: { label: string; value: string | number; sub?: string; tone?: string }) {
+// Correct / wrong / left over all tests: one tall segmented bar.
+function AnswerSplit({ correct, wrong, left }: { correct: number; wrong: number; left: number }) {
+  const total = correct + wrong + left || 1;
+  const parts = [
+    { k: "Correct", n: correct, c: "#0aac23", ink: "#fff" },
+    { k: "Wrong", n: wrong, c: "#ec4647", ink: "#fff" },
+    { k: "Left", n: left, c: "#cbd5e1", ink: "#0b0b0b" },
+  ].filter((p) => p.n > 0);
   return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <div className="text-xs text-slate-400">{label}</div>
-      <div className={`mt-1 text-lg font-semibold ${t || "text-slate-800"}`}>{value}</div>
-      {sub && <div className="text-[11px] text-slate-400">{sub}</div>}
+    <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-sm font-semibold text-slate-800">Answers across all tests</h3>
+        <span className="text-xs text-slate-500">{correct + wrong + left} questions</span>
+      </div>
+      <div className="mt-3 flex h-7 gap-0.5">
+        {parts.map((p, i) => {
+          const pct = (p.n / total) * 100;
+          return (
+            <div
+              key={p.k}
+              title={`${p.k}: ${p.n} (${Math.round(pct)}%)`}
+              className={`flex items-center px-2 text-xs font-semibold ${i === 0 ? "rounded-l" : ""} ${i === parts.length - 1 ? "rounded-r" : ""}`}
+              style={{ width: `${pct}%`, background: p.c, color: p.ink }}
+            >
+              {pct >= 9 ? `${Math.round(pct)}%` : ""}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
+        {[
+          ["Correct", correct, "#0aac23"],
+          ["Wrong", wrong, "#ec4647"],
+          ["Left", left, "#cbd5e1"],
+        ].map(([k, n, c]) => (
+          <span key={k as string} className="flex items-center gap-1.5">
+            <span className="h-3 w-3 rounded-sm" style={{ background: c as string }} />
+            {k} <b className="text-slate-900">{n as number}</b>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Score % per test (line + wash) against the class average (orange line).
+function TrendChart({ tests, name }: { tests: TestRow[]; name: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const n = tests.length;
+  const W = 720, H = 300, L = 44, R = 64, T = 16, B = 40;
+  const x = (k: number) => (n > 1 ? L + (k * (W - L - R)) / (n - 1) : L + (W - L - R) / 2);
+  const y = (v: number) => T + (1 - Math.max(0, Math.min(100, v)) / 100) * (H - T - B);
+  const path = (f: (t: TestRow) => number) => tests.map((t, k) => `${k ? "L" : "M"} ${x(k).toFixed(1)} ${y(f(t)).toFixed(1)}`).join(" ");
+  const area = n ? `${path((t) => t.percent)} L ${x(n - 1).toFixed(1)} ${y(0)} L ${x(0).toFixed(1)} ${y(0)} Z` : "";
+  const every = Math.max(1, Math.ceil(n / 10)); // date labels that fit
+  const fmtD = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const last = tests[n - 1];
+  let ya = last ? y(last.percent) + 4 : 0;
+  let yc = last ? y(last.classAvgPercent) + 4 : 0;
+  if (last && Math.abs(ya - yc) < 15) (ya > yc ? (ya = yc + 15) : (yc = ya + 15));
+  // never below the axis line (it would run into the date labels)
+  const over = Math.max(ya, yc) - (y(0) + 4);
+  if (over > 0) (ya -= over), (yc -= over);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        <h3 className="mr-auto text-sm font-semibold text-slate-800">Performance trend</h3>
+        <span className="flex items-center gap-1.5 text-xs text-slate-600">
+          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: SA_BLUE }} />
+          {name}
+        </span>
+        <span className="flex items-center gap-1.5 text-xs text-slate-600">
+          <span className="h-0.5 w-4 rounded" style={{ background: SA_ORANGE }} />
+          Class average
+        </span>
+      </div>
+      <div className="relative mt-2">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Score trend for ${name}`} onMouseLeave={() => setHover(null)}>
+          <defs>
+            <linearGradient id="saWash" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={SA_BLUE} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={SA_BLUE} stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          {[0, 25, 50, 75, 100].map((v) => (
+            <g key={v}>
+              <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#c2c2c2" : "#eef1f5"} strokeWidth="1" />
+              <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="#666" style={{ fontVariantNumeric: "tabular-nums" }}>
+                {v}%
+              </text>
+            </g>
+          ))}
+          <path d={area} fill="url(#saWash)" />
+          <path d={path((t) => t.classAvgPercent)} fill="none" stroke={SA_ORANGE} strokeWidth="2" strokeLinejoin="round" />
+          <path d={path((t) => t.percent)} fill="none" stroke={SA_BLUE} strokeWidth="2.5" strokeLinejoin="round" />
+          {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="#94a3b8" strokeWidth="1" />}
+          {tests.map((t, k) => (
+            <g key={t.testId}>
+              <circle cx={x(k)} cy={y(t.classAvgPercent)} r={hover === k ? 4.5 : 3} fill={SA_ORANGE} stroke="#fff" strokeWidth="1.5" />
+              <circle cx={x(k)} cy={y(t.percent)} r={hover === k ? 6 : 4.5} fill={SA_BLUE} stroke="#fff" strokeWidth="2" />
+              {(k % every === 0 || k === n - 1 || hover === k) && (
+                <text x={x(k)} y={H - B + 18} textAnchor="middle" fontSize="11" fill={hover === k ? "#191919" : "#666"} fontWeight={hover === k ? 600 : 400}>
+                  {fmtD(t.date)}
+                </text>
+              )}
+            </g>
+          ))}
+          {last && (
+            <>
+              <text x={x(n - 1) + 10} y={ya} fontSize="12" fontWeight="600" fill="#191919">
+                {last.percent}%
+              </text>
+              <text x={x(n - 1) + 10} y={yc} fontSize="11" fill="#666">
+                class
+              </text>
+            </>
+          )}
+          {tests.map((t, k) => {
+            const half = n > 1 ? (W - L - R) / (n - 1) / 2 : (W - L - R) / 2;
+            return (
+              <rect
+                key={`h-${t.testId}`}
+                x={x(k) - half}
+                y={T}
+                width={half * 2}
+                height={H - T - B + 22}
+                fill="transparent"
+                tabIndex={0}
+                onMouseEnter={() => setHover(k)}
+                onFocus={() => setHover(k)}
+                aria-label={`${t.name}: ${t.percent}%, class average ${t.classAvgPercent}%, rank ${t.rank}`}
+              />
+            );
+          })}
+        </svg>
+        {hover !== null && tests[hover] && (
+          <div
+            className="pointer-events-none absolute z-10 w-60 rounded-xl bg-slate-900/95 px-3.5 py-3 text-xs text-white shadow-xl"
+            style={
+              x(hover) / W < 0.55
+                ? { left: `calc(${(x(hover) / W) * 100}% + 16px)`, top: 8 }
+                : { left: `calc(${(x(hover) / W) * 100}% - 16px)`, top: 8, transform: "translateX(-100%)" }
+            }
+          >
+            <div className="truncate font-medium text-sky-200">{tests[hover].name}</div>
+            <div className="text-[11px] text-slate-400">{fmtD(tests[hover].date)}</div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="h-0.5 w-3 rounded" style={{ background: SA_BLUE }} />
+              <span className="text-lg font-semibold">{tests[hover].percent}%</span>
+              <span className="text-slate-300">
+                {tests[hover].score}/{tests[hover].totalMarks}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="h-0.5 w-3 rounded" style={{ background: SA_ORANGE }} />
+              <span className="font-semibold">{tests[hover].classAvgPercent}%</span>
+              <span className="text-slate-300">class average</span>
+            </div>
+            <div className="mt-1 pl-5 text-slate-300">
+              Rank {tests[hover].rank} of {tests[hover].totalStudents}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SubjectMeters({ subjects }: { subjects: SubjectTotal[] }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h3 className="mr-auto text-sm font-semibold text-slate-800">Subject-wise performance</h3>
+        {subjects.length > 1 && (
+          <>
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs text-emerald-800 ring-1 ring-emerald-200">
+              Strongest: {subjects[0].name}
+            </span>
+            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs text-amber-800 ring-1 ring-amber-200">
+              Needs work: {subjects[subjects.length - 1].name}
+            </span>
+          </>
+        )}
+      </div>
+      <ul className="mt-4 grid gap-x-8 gap-y-4 md:grid-cols-2">
+        {subjects.map((s) => (
+          <li key={s.name}>
+            <div className="flex items-baseline gap-2 text-sm">
+              <span className="truncate font-medium text-slate-800">{s.name}</span>
+              <span className="ml-auto tabular-nums font-semibold text-slate-900">{s.percent}%</span>
+            </div>
+            <div className="mt-1.5 h-2 rounded-full bg-sky-100">
+              <div className="h-2 rounded-full" style={{ width: `${Math.max(0, Math.min(100, s.percent))}%`, background: SA_BLUE }} />
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              {s.score}/{s.totalMarks} marks · accuracy {s.accuracy}% · {s.correct} correct · {s.wrong} wrong · {s.left} left
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
