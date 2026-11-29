@@ -1,7 +1,7 @@
 import { ObjectId, type Db } from "mongodb";
 import { isBlank, marksMap, questionMarks } from "@/lib/testScore";
 import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
-import { resolveBoardNames } from "@/lib/legacyBoard";
+import { resolveChapterNames } from "@/lib/legacyBoard";
 
 // One student's full report on one test — the "Student-Wise Analytics"
 // screen of the institute dashboard (opened from the Result Sheet) and the
@@ -132,7 +132,7 @@ export async function buildTestReport(db: Db, orgId: string, testId: string, use
   // board service; untagged questions fall under "Other".
   const chapterOf = (q: any) => (Array.isArray(q?.boardIds) && q.boardIds.length ? String(q.boardIds[q.boardIds.length - 1]) : "");
   const chapterIds = Array.from(new Set((qDocs as any[]).map(chapterOf).filter(Boolean)));
-  const chapterName = chapterIds.length ? await resolveBoardNames(orgId, chapterIds) : {};
+  const chapterName = chapterIds.length ? await resolveChapterNames(orgId, chapterIds) : {};
 
   const marks = marksMap(test);
   const questions: ReportQuestion[] = [];

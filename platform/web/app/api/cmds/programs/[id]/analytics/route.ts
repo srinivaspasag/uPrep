@@ -4,7 +4,7 @@ import { resolveOrgId } from "@/lib/org-scope";
 import { ObjectId } from "mongodb";
 import { memberInfo, pctOf, scoresByTest } from "@/lib/studentScores";
 import { sectionInfo } from "@/lib/questionImport";
-import { resolveBoardNames } from "@/lib/legacyBoard";
+import { resolveChapterNames } from "@/lib/legacyBoard";
 import { marksMap, questionMarks } from "@/lib/testScore";
 
 export const dynamic = "force-dynamic";
@@ -104,7 +104,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     const chapterOfQ = new Map(
       qBoard.map((q) => [String(q._id), Array.isArray(q.boardIds) && q.boardIds.length ? String(q.boardIds[q.boardIds.length - 1]) : ""])
     );
-    const chapterNames = await resolveBoardNames(orgId, Array.from(new Set(Array.from(chapterOfQ.values()).filter(Boolean))));
+    const chapterNames = await resolveChapterNames(orgId, Array.from(new Set(Array.from(chapterOfQ.values()).filter(Boolean))));
     const subjectOf = (name: string) => sectionInfo(name)?.subject || name;
     const topicsByTest = new Map<string, { subject: string; topics: string[] }[]>();
     for (const t of testDocs) {

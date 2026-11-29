@@ -50,6 +50,22 @@ export async function resolveBoardNames(
   return out;
 }
 
+// Chapter (topic) names only: a tag on a subject itself (a top-level board,
+// e.g. a whole paper bulk-imported as "Physics", or the default board) is not
+// a chapter, so it gets no name here and the question counts as untagged —
+// rather than "Physics" showing up as a topic under Chemistry.
+export async function resolveChapterNames(
+  orgId: string,
+  ids: string[]
+): Promise<Record<string, string>> {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (unique.length === 0) return {};
+  const out: Record<string, string> = {};
+  for (const b of await fetchBoardInfos(orgId, unique))
+    if (b.name && b.parentId && b.type.toUpperCase() !== "COURSE") out[b.id] = b.name;
+  return out;
+}
+
 // The board service only returns boards OWNED by the ownerId asked for
 // (BoardDAO.collectHierarchy filters ownerId). An institute that uses shared
 // or linked subjects has its questions tagged to chapters owned by the
@@ -57,7 +73,7 @@ export async function resolveBoardNames(
 // nameless ("Not tagged to a chapter" in analytics). Ask the institute
 // first, then every org its course catalog comes from (same owner list the
 // chapter picker uses — app/api/cmds/tools/boards) for whatever is missing.
-type BoardInfo = { id: string; name: string; parentId: string | null };
+type BoardInfo = { id: string; name: string; parentId: string | null; type: string };
 async function ownerOrgsFor(orgId: string): Promise<string[]> {
   try {
     const db = await getDb();
@@ -83,6 +99,7 @@ async function treesFor(ownerId: string, ids: string[]): Promise<BoardInfo[]> {
         id: String(t.board.id),
         name: t.board.name || "",
         parentId: Array.isArray(t.board.parentIds) && t.board.parentIds.length ? String(t.board.parentIds[0]) : null,
+        type: String(t.board.type || ""),
       }));
   } catch {
     return [];

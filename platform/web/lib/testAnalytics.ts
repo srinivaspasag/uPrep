@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { resolveBoardNames } from "@/lib/legacyBoard";
+import { resolveChapterNames } from "@/lib/legacyBoard";
 
 // One test's analytics (overall, subjects, per-question, result sheet with
 // ranks, and one student's drill-down) — used by the Test Analytics screen
@@ -43,7 +43,7 @@ export async function testAnalytics(db: any, orgId: string, testId: string, stud
       (boardIdDocs as any[]).map((q) => [String(q._id), Array.isArray(q.boardIds) ? q.boardIds[q.boardIds.length - 1] : null])
     );
     const allChapterIds = Array.from(new Set(Array.from(chapterIdByQId.values()).filter(Boolean))) as string[];
-    const chapterNameById = allChapterIds.length ? await resolveBoardNames(orgId, allChapterIds) : {};
+    const chapterNameById = allChapterIds.length ? await resolveChapterNames(orgId, allChapterIds) : {};
     const subjects = metadataSections.map((m: any) => {
       const qIds: string[] = Array.isArray(m.qIds) ? m.qIds : [];
       const topics = Array.from(
