@@ -772,7 +772,7 @@ export default function TestAnalyticsPage() {
                                   rows.map((r) => (
                                     <tr key={r.userId} className="border-b border-slate-100 hover:bg-slate-50">
                                       <td className="px-4 py-2 text-slate-400">{r.rank}</td>
-                                      <td className="px-4 py-2 font-medium">
+                                      <td className="whitespace-nowrap px-4 py-2 font-medium">
                                         <a
                                           href={`/cmds/tests/${selected}/report?userId=${encodeURIComponent(r.userId)}`}
                                           title="Open this student's full report on this test"
@@ -855,7 +855,7 @@ export default function TestAnalyticsPage() {
                                     <td className="px-4 py-2 text-slate-400">
                                       {r.rank} <span className="text-slate-300">/ {r.totalStudents}</span>
                                     </td>
-                                    <td className="px-4 py-2 font-medium">
+                                    <td className="whitespace-nowrap px-4 py-2 font-medium">
                                       <a
                                         href={`/cmds/tests/${selected}/report?userId=${encodeURIComponent(r.userId)}`}
                                         title="Open this student's full report on this test"
