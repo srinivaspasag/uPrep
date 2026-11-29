@@ -70,7 +70,7 @@ export async function loadPaper(db: any, testId: string): Promise<Paper | null> 
       code: t.code || "",
       category: t.category || "",
       durationMin: t.duration ? Math.round(Number(t.duration) / 60000) : 0,
-      totalMarks: Number(t.totalMarks) || sections.reduce((s, x) => s + x.questions.reduce((a, q) => a + q.positive, 0), 0),
+      totalMarks: Number(t.totalMarks) || sections.reduce((s: number, x: any) => s + x.questions.reduce((a: number, q: PaperQuestion) => a + q.positive, 0), 0),
       totalQuestions: n,
     },
     org: { name: org?.name || "", logoUrl: org?.logoUrl || "" },

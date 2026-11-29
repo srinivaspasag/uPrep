@@ -242,7 +242,7 @@ export default function TestForm({ testId }: { testId: string }) {
             target="_blank"
             className="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
           >
-            Paper / PDF
+            ⬇ Download paper / key / solutions
           </Link>
         </div>
         <p className="mt-1 text-slate-500">
