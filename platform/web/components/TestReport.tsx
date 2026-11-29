@@ -212,6 +212,12 @@ export function ReportPerformance({ report }: { report: TestReport }) {
 
       <div className="rounded-lg border border-slate-200 p-5">
         <h3 className="text-center font-semibold text-slate-700">Topic Level Analytics</h3>
+        {report.topics.every((t) => t.name === "Other") && (
+          <p className="mx-auto mt-2 max-w-xl text-center text-xs text-slate-500">
+            This test&apos;s questions aren&apos;t tagged to chapters yet, so topics can&apos;t be shown. Tag the
+            questions to chapters (Question Bank, or when importing) and topic-wise scores appear here.
+          </p>
+        )}
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[520px] text-sm">
             <thead className="text-xs text-slate-500">
