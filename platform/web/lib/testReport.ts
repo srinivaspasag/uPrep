@@ -45,7 +45,11 @@ export type ReportSection = {
   wrong: number;
   left: number;
   rank: number;
+  timeSec: number; // time spent on this subject's questions
+  accuracy: number; // correct of attempted (judged), %
 };
+
+export type RankRow = { rank: number; name: string; memberId: string; score: number; percent: number; isMe: boolean };
 
 export type ReportTopic = {
   section: string;
@@ -82,6 +86,8 @@ export type TestReport = {
   };
   sections: ReportSection[];
   topics: ReportTopic[];
+  // Top of the class on this test (and the student's own row if outside it).
+  ranklist: RankRow[];
   questions: ReportQuestion[];
 };
 
@@ -194,6 +200,8 @@ export async function buildTestReport(db: Db, orgId: string, testId: string, use
       wrong: s.wrong - partial,
       left: s.left,
       rank: better + 1,
+      timeSec: qs.reduce((t, q) => t + q.timeSec, 0),
+      accuracy: accuracyOf({ correct: s.correct, wrong: s.wrong - partial, partial }),
     };
   });
 
@@ -211,7 +219,18 @@ export async function buildTestReport(db: Db, orgId: string, testId: string, use
   }
   const topics = Array.from(topicMap.values()).map((t) => ({ ...t, score: round1(t.score) }));
 
-  const info = (await memberInfo(db, orgId, [userId])).get(userId);
+  const RANK_TOP = 10;
+  const rankRows = scored.rows.filter((r, i) => i < RANK_TOP || r.userId === userId);
+  const rankInfo = await memberInfo(db, orgId, rankRows.map((r) => r.userId));
+  const ranklist: RankRow[] = rankRows.map((r) => ({
+    rank: r.rank,
+    name: rankInfo.get(r.userId)?.name || "Student",
+    memberId: rankInfo.get(r.userId)?.memberId || "",
+    score: r.score,
+    percent: r.percent,
+    isMe: r.userId === userId,
+  }));
+  const info = rankInfo.get(userId) || (await memberInfo(db, orgId, [userId])).get(userId);
   const sm = me.summary;
   const attempted = sm.correct + sm.wrong + sm.partial + sm.ungraded;
   const ts = top.summary;
@@ -251,6 +270,7 @@ export async function buildTestReport(db: Db, orgId: string, testId: string, use
     },
     sections,
     topics,
+    ranklist,
     questions,
   };
 }

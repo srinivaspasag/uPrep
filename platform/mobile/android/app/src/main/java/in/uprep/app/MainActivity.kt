@@ -29,6 +29,8 @@ import `in`.uprep.app.ui.activity.ActivityScreen
 import `in`.uprep.app.ui.activity.ActivityViewModel
 import `in`.uprep.app.ui.analytics.AnalyticsScreen
 import `in`.uprep.app.ui.analytics.AnalyticsViewModel
+import `in`.uprep.app.ui.analytics.TestReportScreen
+import `in`.uprep.app.ui.analytics.TestReportViewModel
 import `in`.uprep.app.ui.courses.CourseListScreen
 import `in`.uprep.app.ui.courses.CoursesViewModel
 import `in`.uprep.app.ui.courses.FolderBrowseScreen
@@ -83,12 +85,14 @@ private object Routes {
     const val ACTIVITY = "activity"
     const val OFFLINE_TESTS = "offlineTests"
     const val NATIVE_TEST = "nativeTest/{testId}"
+    const val TEST_REPORT = "testReport/{testId}?name={name}"
 
     fun doubtDetail(id: String) = "doubts/$id"
     fun folder(id: String, own: Boolean = false) = "folder/$id?own=$own"
     fun sdPlayer(name: String, path: String) = "sdplayer?name=${b64encode(name)}&path=${b64encode(path)}"
     fun sdDocument(name: String, path: String) = "sddocument?name=${b64encode(name)}&path=${b64encode(path)}"
     fun nativeTest(testId: String) = "nativeTest/${b64encode(testId)}"
+    fun testReport(testId: String, name: String) = "testReport/${Uri.encode(testId)}?name=${b64encode(name)}"
     fun player(contentId: String, name: String, url: String?, embedUrl: String?, provider: String?) =
         "player?contentId=${Uri.encode(contentId)}&name=${Uri.encode(name)}" +
             "&url=${b64encode(url ?: "")}&embedUrl=${b64encode(embedUrl ?: "")}" +
@@ -245,6 +249,26 @@ class MainActivity : ComponentActivity() {
                                 viewModel = androidx.lifecycle.viewmodel.compose.viewModel(
                                     factory = AnalyticsViewModel.Factory(container.learnApi)
                                 ),
+                                onBack = { navController.popBackStack() },
+                                onOpenTest = { testId, name -> navController.navigate(Routes.testReport(testId, name)) }
+                            )
+                        }
+
+                        composable(
+                            route = Routes.TEST_REPORT,
+                            arguments = listOf(
+                                navArgument("testId") { type = NavType.StringType },
+                                navArgument("name") { type = NavType.StringType; defaultValue = "" }
+                            )
+                        ) { backStackEntry ->
+                            val testId = backStackEntry.arguments?.getString("testId") ?: return@composable
+                            val name = backStackEntry.arguments?.getString("name")?.let { runCatching { b64decode(it) }.getOrDefault("") } ?: ""
+                            TestReportScreen(
+                                viewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                                    key = "report-$testId",
+                                    factory = TestReportViewModel.Factory(container.learnApi, testId)
+                                ),
+                                title = name,
                                 onBack = { navController.popBackStack() }
                             )
                         }

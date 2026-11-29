@@ -1,5 +1,6 @@
 package `in`.uprep.app.ui.analytics
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +31,7 @@ import `in`.uprep.app.ui.common.relativeTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnalyticsScreen(viewModel: AnalyticsViewModel, onBack: () -> Unit) {
+fun AnalyticsScreen(viewModel: AnalyticsViewModel, onBack: () -> Unit, onOpenTest: (testId: String, name: String) -> Unit = { _, _ -> }) {
     val state by viewModel.state.collectAsState()
 
     Scaffold(
@@ -76,7 +77,7 @@ fun AnalyticsScreen(viewModel: AnalyticsViewModel, onBack: () -> Unit) {
                     }
                     if (data.results.isNotEmpty()) {
                         item { Text("Recent tests", style = MaterialTheme.typography.titleMedium) }
-                        items(data.results, key = { it.entityId + it.attemptedAt }) { TestResultRow(it) }
+                        items(data.results, key = { it.entityId + it.attemptedAt }) { TestResultRow(it) { onOpenTest(it.entityId, it.name) } }
                     }
                 }
             }
@@ -109,12 +110,19 @@ private fun AccuracyRow(name: String, accuracy: Int, total: Int) {
 }
 
 @Composable
-private fun TestResultRow(result: TestResult) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Column {
-            Text(result.name)
-            Text(relativeTime(result.attemptedAt), style = MaterialTheme.typography.bodySmall)
+private fun TestResultRow(result: TestResult, onClick: () -> Unit) {
+    // Tap a test for its full report (score, rank, subjects, topics, answers).
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(result.name)
+                Text(relativeTime(result.attemptedAt), style = MaterialTheme.typography.bodySmall)
+            }
+            Text("${result.score}/${result.totalMarks}  ›")
         }
-        Text("${result.score}/${result.totalMarks}")
     }
 }
