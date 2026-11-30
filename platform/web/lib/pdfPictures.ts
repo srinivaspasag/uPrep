@@ -626,10 +626,14 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       // "1)" "(1)" "a)" "(a)" "A)" "(A)", bracketed "[A]" "[a]" "[1]", and
       // "A." "a." (letters only: "1." is a question number).
       const LAB = /(^|\s)([(\[]?)([1-4]|[a-d]|[A-D])([)\].])(?=\s|$)/g;
-      for (const { piece, line } of regionLines)
+      for (const { piece, line } of regionLines) {
+        // text on this line since the last label — used to tell a bracket
+        // that closes "(−4x + 4)" from the option label "4)"
+        let sinceLabel = "";
         for (let j = 0; j < line.items.length; j++) {
           const it = line.items[j];
           const prev = j ? line.items[j - 1] : null;
+          let from = 0; // part of this item already counted into sinceLabel
           for (const m of Array.from(it.s.matchAll(LAB))) {
             const idx = (m.index ?? 0) + m[1].length;
             const open = m[2],
@@ -638,13 +642,16 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
             if (open === "[" && close !== "]") continue;
             if (!open && close === "]") continue;
             if (close === "." && (open || /\d/.test(m[3]))) continue;
-            // "3)" that closes a bracket opened earlier in the same run is
-            // option TEXT, not a label: "(0, 3)" in NEET GT-01 Q44 was taken
-            // for label 3) and split that option in two.
+            // "3)" that closes a bracket opened earlier is option TEXT, not a
+            // label: "(0, 3)" in NEET GT-01 Q44 was taken for label 3), and
+            // "(−4x + 4)î" for label 4) — in equations the "(" and the "4)"
+            // are often separate text pieces, so look back along the line.
             if (!m[2]) {
-              const before = it.s.slice(0, idx);
+              const before = sinceLabel + it.s.slice(from, idx);
               if ((before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length) continue;
             }
+            sinceLabel = "";
+            from = idx + open.length + 2;
             const lineStart = !prev && !it.s.slice(0, idx).trim();
             const len = open.length + 2;
             const ch = m[3];
@@ -653,7 +660,9 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
             const per = it.w / Math.max(1, it.s.length);
             labs.push({ k, style, piece, x: it.x + per * idx, end: it.x + per * (idx + len), top: it.y, base: it.base, h: it.h, lineStart, merged: idx > 0 });
           }
+          sinceLabel += it.s.slice(from) + " ";
         }
+      }
       // Visual rows: labels within ~0.7 of a line height of each other are on
       // one row even when tall maths shifts their baselines apart (DT-PHY
       // Q12: "3) 4)" sit higher than "1) 2)" next to square roots).
