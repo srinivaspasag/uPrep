@@ -569,8 +569,8 @@ export default function TestPage({ params }: { params: { id: string } }) {
       </header>
 
       <main
-        className={`mx-auto px-4 py-8 ${
-          phase === "attempt" || phase === "confirm" || phase === "result" ? "max-w-5xl" : "max-w-3xl"
+        className={`mx-auto px-2 py-8 sm:px-4 ${
+          phase === "attempt" || phase === "confirm" ? "max-w-6xl" : phase === "result" ? "max-w-5xl" : "max-w-3xl"
         }`}
       >
         {phase === "landing" && (
@@ -721,7 +721,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
                 </div>
               )}
 
-              <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5" data-paper-scope>
+              <div className="rounded-xl bg-white p-3 shadow-sm ring-1 ring-black/5 sm:p-5" data-paper-scope>
                 <PaperScale />
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">
@@ -949,7 +949,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
               ))}
             </div>
 
-            <div className="p-8">
+            <div className="p-3 sm:p-8">
               {resultTab === "details" && (
                 <div>
                   <h1 className="text-xl font-semibold text-slate-800">{test.name}</h1>
@@ -1309,7 +1309,7 @@ function ReviewPanel({
           <h3 className="mb-3 text-sm font-semibold text-slate-700">{sec.name}</h3>
           <div className="space-y-4">
             {sec.questions.map((q, i) => (
-              <div key={q.id} className="rounded-lg border border-slate-200 p-4 text-left" data-paper-scope>
+              <div key={q.id} className="rounded-lg border border-slate-200 p-2 text-left sm:p-4" data-paper-scope>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-blue-600">Q{i + 1}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_CLASS[q.verdict]}`}>

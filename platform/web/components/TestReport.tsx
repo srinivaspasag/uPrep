@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import MathText from "@/components/MathText";
+import PaperScale from "@/components/PaperScale";
 import type { ReportQuestion, TestReport, Verdict } from "@/lib/testReport";
 
 // One student's report on one test (lib/testReport). Used by the institute
@@ -343,20 +344,12 @@ export function ReportAnswers({ report }: { report: TestReport }) {
               ))}
             </select>
           </div>
-          <div className="overflow-x-auto rounded border border-slate-200">
-            <table className="w-full min-w-[720px] text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium">Question</th>
-                  <th className="w-28 px-3 py-2 text-center font-medium">Answer</th>
-                  <th className="w-28 px-3 py-2 text-center font-medium">Correct answer</th>
-                  <th className="w-24 px-3 py-2 text-center font-medium">Time taken</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {shown.map((q) => (
-                  <tr key={q.num} id={`rq-${q.num}`} className="align-top">
-                    <td className="px-3 py-3">
+          {/* One card per question, the question at full width: beside answer
+              columns, paper pictures shrank to about 6pt on tablets. */}
+          <PaperScale />
+          <div className="space-y-3 text-sm">
+            {shown.map((q) => (
+              <div key={q.num} id={`rq-${q.num}`} data-paper-scope className="rounded-lg border border-slate-200 p-2 sm:p-3">
                       <div className="flex items-center justify-between text-xs text-slate-500">
                         <span className="font-semibold text-slate-700">Q{q.num}.</span>
                         <span>
@@ -413,8 +406,9 @@ export function ReportAnswers({ report }: { report: TestReport }) {
                           )}
                         </div>
                       )}
-                    </td>
-                    <td className="px-3 py-3 text-center">
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2 text-center">
+                  <div>
+                    <div className="text-xs text-slate-500">Answer</div>
                       <span
                         className={`font-semibold ${
                           q.verdict === "CORRECT"
@@ -434,13 +428,18 @@ export function ReportAnswers({ report }: { report: TestReport }) {
                           {q.marks > 0 ? `+${q.marks}` : q.marks}
                         </div>
                       )}
-                    </td>
-                    <td className="px-3 py-3 text-center font-medium text-slate-700">{answerText(q, q.correct)}</td>
-                    <td className="px-3 py-3 text-center text-slate-600">{fmtQTime(q.timeSec)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Correct answer</div>
+                    <div className="font-medium text-slate-700">{answerText(q, q.correct)}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Time taken</div>
+                    <div className="text-slate-600">{fmtQTime(q.timeSec)}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
