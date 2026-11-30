@@ -111,7 +111,7 @@ export async function GET(req: NextRequest) {
       totalCorrect += sm.correct;
       totalJudged += sm.correct + sm.wrong + sm.partial;
       totalAnswered += sm.correct + sm.wrong + sm.partial + sm.ungraded;
-      const attemptedAt = me.lastAt || t.date;
+      const attemptedAt = Math.round(me.lastAt || t.date); // whole ms: the app reads it as a Long
       results.push({
         entityId: t.testId,
         name: t.name,
