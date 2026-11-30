@@ -124,8 +124,10 @@ data class AiAnswerResponse(
 )
 
 // --- Analytics — matches app/api/learn/analytics/route.ts exactly ---
-data class TestResult(val entityId: String, val name: String, val score: Int, val totalMarks: Int, val attemptedAt: Long)
-data class TrendPoint(val date: Long, val pct: Int)
+// Double, not Int: scores/percentages can be fractional (59.2) and Gson
+// refuses to read those into an Int, which failed the whole screen.
+data class TestResult(val entityId: String, val name: String, val score: Double, val totalMarks: Double, val attemptedAt: Long)
+data class TrendPoint(val date: Long, val pct: Double)
 data class SubjectAccuracy(val name: String, val accuracy: Int, val total: Int)
 data class TypeAccuracy(val type: String, val accuracy: Int, val total: Int)
 data class AnalyticsSummary(val testsAttempted: Int, val avgScore: Double, val accuracy: Int, val questionsAnswered: Int)

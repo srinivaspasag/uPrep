@@ -122,7 +122,10 @@ private fun TestResultRow(result: TestResult, onClick: () -> Unit) {
                 Text(result.name)
                 Text(relativeTime(result.attemptedAt), style = MaterialTheme.typography.bodySmall)
             }
-            Text("${result.score}/${result.totalMarks}  ›")
+            Text("${fmtNum(result.score)}/${fmtNum(result.totalMarks)}  ›")
         }
     }
 }
+
+private fun fmtNum(d: Double): String =
+    if (d == Math.rint(d)) d.toLong().toString() else String.format("%.1f", d)
