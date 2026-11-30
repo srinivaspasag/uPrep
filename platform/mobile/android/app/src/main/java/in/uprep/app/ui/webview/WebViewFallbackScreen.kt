@@ -167,7 +167,7 @@ fun WebViewFallbackScreen(
                             return
                         }
                         if (!closeWhenTestEnds) return
-                        if (p.startsWith("/learn/analytics") && onOpenAnalytics != null && !closed) {
+                        if ((p.startsWith("/learn/analytics") || p.startsWith("/my-analytics")) && onOpenAnalytics != null && !closed) {
                             closed = true
                             onOpenAnalytics()
                             return
