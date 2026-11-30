@@ -78,7 +78,10 @@ fun WebViewFallbackScreen(
     session: UserSession? = null,
     onLogout: () -> Unit,
     // Leaves this screen for the native one underneath (folder / course list).
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    // The result page's "My Analytics" — opens the app's own Analytics screen
+    // instead of just closing back to the test list.
+    onOpenAnalytics: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     // Opened for a test (from a native folder or the course list): once the
@@ -164,6 +167,11 @@ fun WebViewFallbackScreen(
                             return
                         }
                         if (!closeWhenTestEnds) return
+                        if (p.startsWith("/learn/analytics") && onOpenAnalytics != null && !closed) {
+                            closed = true
+                            onOpenAnalytics()
+                            return
+                        }
                         if (p.startsWith("/learn")) close()
                     }
 

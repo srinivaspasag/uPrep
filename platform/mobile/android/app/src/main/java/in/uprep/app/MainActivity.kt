@@ -438,6 +438,10 @@ class MainActivity : ComponentActivity() {
                                 onClose = {
                                     if (navController.previousBackStackEntry != null) navController.popBackStack()
                                     else finish()
+                                },
+                                onOpenAnalytics = {
+                                    navController.popBackStack()
+                                    navController.navigate(Routes.ANALYTICS)
                                 }
                             )
                         }
