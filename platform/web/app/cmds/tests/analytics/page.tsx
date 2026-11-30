@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession } from "@/lib/session";
 import MathText from "@/components/MathText";
+import PaperScale from "@/components/PaperScale";
 import { downloadResultExcel, downloadResultPdf } from "@/lib/resultSheetExport";
 
 type TestRow = { testId: string; name: string; attempts: number; students: number; lastAt: number };
@@ -494,6 +495,8 @@ export default function TestAnalyticsPage() {
                     </div>
                     {qView === "questions" ? (
                       <div className="mt-3 space-y-3">
+                        {/* option pictures at the same text size as their question */}
+                        <PaperScale />
                         {sortedQuestions.length === 0 ? (
                           <p className="py-8 text-center text-sm text-slate-400">No question data.</p>
                         ) : (
@@ -1696,8 +1699,10 @@ function QuestionAnalyticsCard({
 }) {
   const total = q.correct + q.incorrect + q.partial + q.ungraded + q.notAttempted || 1;
   const seg = (n: number, c: string) => (n > 0 ? <div className={c} style={{ width: `${(n / total) * 100}%` }} /> : null);
+  // The question takes the card's full width: it is often a picture of the
+  // paper, and in a narrow column its text shrank to about 9px.
   return (
-    <div className="grid gap-4 rounded-lg border border-slate-200 p-4 md:grid-cols-[1fr_260px]">
+    <div className="rounded-lg border border-slate-200 p-4" data-paper-scope>
       <div className="min-w-0">
         <div className="flex items-center justify-between text-xs text-slate-500">
           <span className="text-sm font-semibold text-slate-700">{q.label}.</span>
@@ -1706,24 +1711,24 @@ function QuestionAnalyticsCard({
             {q.type}
           </span>
         </div>
-        <div className="mt-1 text-sm text-slate-800">
-          {q.content ? <MathText>{q.content}</MathText> : <span className="text-slate-400">Question text not available.</span>}
+        <div className="paper-box mt-1">
+          {q.content ? <MathText className="paper-q">{q.content}</MathText> : <span className="text-sm text-slate-400">Question text not available.</span>}
         </div>
         {q.options.length > 0 && (
-          <div className="mt-2 space-y-1 text-sm">
+          <div className="mt-2 space-y-1">
             {q.options.map((opt, i) => (
               <div
                 key={i}
                 className={`flex gap-2 rounded px-2 py-0.5 ${q.correctIndexes.includes(String(i)) ? "bg-emerald-50 ring-1 ring-emerald-200" : ""}`}
               >
-                <span className="text-slate-400">({String.fromCharCode(97 + i)})</span>
-                <MathText>{opt}</MathText>
+                <span className="text-sm text-slate-400">({String.fromCharCode(97 + i)})</span>
+                <MathText className="paper-opt [&_img]:mix-blend-multiply">{opt}</MathText>
               </div>
             ))}
           </div>
         )}
       </div>
-      <div className="flex flex-col justify-center">
+      <div className="mt-3 border-t border-slate-100 pt-3">
         <div className="flex h-3 overflow-hidden rounded bg-slate-100">
           {seg(q.correct, "bg-emerald-500")}
           {seg(q.incorrect, "bg-red-500")}
