@@ -130,6 +130,9 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [unlocking, setUnlocking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resultTab, setResultTab] = useState<ResultTab>("performance");
+  // Opened inside the Android app (its web view says "; wv)"): see app/my-analytics.
+  const [inAppWebView, setInAppWebView] = useState(false);
+  useEffect(() => setInAppWebView(/;\s*wv\)/.test(navigator.userAgent)), []);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   // Full report (rank, subject/topic level, answers with time and
@@ -1064,7 +1067,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
                   {backLabel}
                 </Link>
                 <Link
-                  href="/learn/analytics"
+                  href={inAppWebView ? "/my-analytics" : "/learn/analytics"}
                   className="rounded-md bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700"
                 >
                   My Analytics
