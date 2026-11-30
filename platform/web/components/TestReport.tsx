@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import MathText from "@/components/MathText";
 import PaperScale from "@/components/PaperScale";
+import BigTextButton from "@/components/BigTextButton";
 import type { ReportQuestion, TestReport, Verdict } from "@/lib/testReport";
 
 // One student's report on one test (lib/testReport). Used by the institute
@@ -343,6 +344,7 @@ export function ReportAnswers({ report }: { report: TestReport }) {
                 </option>
               ))}
             </select>
+            <BigTextButton className="ml-auto" />
           </div>
           {/* One card per question, the question at full width: beside answer
               columns, paper pictures shrank to about 6pt on tablets. */}

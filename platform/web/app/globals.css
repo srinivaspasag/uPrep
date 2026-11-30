@@ -58,3 +58,20 @@ body {
   font-weight: 400;
   font-size: 1.15rem;
 }
+/* "A+ Bigger text" (components/BigTextButton) on small screens. */
+@media (max-width: 1023px) {
+  [data-big-text] .paper-box {
+    overflow-x: auto;
+  }
+  [data-big-text] .paper-box .paper-q {
+    font-size: 18px;
+  }
+  /* a paper picture: wider than the box, swipe sideways to read on */
+  [data-big-text] .paper-box .paper-q img {
+    width: 138% !important;
+    max-width: none !important;
+  }
+  [data-big-text] .paper-opt {
+    font-size: 1.3rem;
+  }
+}

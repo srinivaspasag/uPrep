@@ -6,6 +6,7 @@ import Link from "next/link";
 import { getSession, type UprepSession } from "@/lib/session";
 import MathText from "@/components/MathText";
 import PaperScale from "@/components/PaperScale";
+import BigTextButton from "@/components/BigTextButton";
 import { ReportAnswers, ReportPerformance, ReportSheet } from "@/components/TestReport";
 import type { TestReport } from "@/lib/testReport";
 import { DEFAULT_RETURN, returnLabel, safeReturnPath } from "@/lib/returnTo";
@@ -723,11 +724,12 @@ export default function TestPage({ params }: { params: { id: string } }) {
 
               <div className="rounded-xl bg-white p-3 shadow-sm ring-1 ring-black/5 sm:p-5" data-paper-scope>
                 <PaperScale />
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-blue-600">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="mr-auto font-semibold text-blue-600">
                     Q{(currentMeta?.indexInSection ?? 0) + 1}
                     {sections.length > 1 ? ` · ${activeSection?.name}` : ""}
                   </span>
+                  <BigTextButton />
                   {marked[currentQuestion.id] && (
                     <button
                       onClick={unmarkForReview}
