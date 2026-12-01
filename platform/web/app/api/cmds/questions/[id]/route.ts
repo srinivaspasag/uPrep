@@ -5,6 +5,7 @@ import { LOCKED_QUESTION_MSG, questionLockedFor } from "@/lib/testLock";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent } from "@/lib/roles";
 import { normalizeDifficulty } from "@/lib/difficulty";
+import { regradeQuestion } from "@/lib/regrade";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +84,8 @@ type EditBody = {
 // entry) so a correction actually takes effect for future attempts —
 // otherwise editing a published question's answer key would silently do
 // nothing for students, since the library copy is a point-in-time snapshot
-// taken at publish time (see /api/cmds/publish).
+// taken at publish time (see /api/cmds/publish). Students who already
+// submitted are re-checked against the new key too (lib/regrade).
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await sessionFromReq(req);
   if (!canManageContent(session?.profile))
@@ -182,6 +184,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     };
     await db.collection("cmdsquestions").updateOne({ _id: oid }, { $set: update });
 
+    let regraded = { changed: 0, students: 0 };
     if (existing.published) {
       const needsAnswer = type !== "SUBJECTIVE";
       const hexId = oid.toHexString();
@@ -218,9 +221,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           },
         }
       );
+      // Runs on every save, so saving again also fixes answers marked
+      // against an earlier key.
+      regraded = await regradeQuestion(db, hexId);
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, regraded });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed to save question" }, { status: 500 });
   }

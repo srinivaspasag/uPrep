@@ -168,6 +168,8 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
         setSaving(false);
         return;
       }
+      const n = d.regraded?.students || 0;
+      if (n) window.alert(`Saved. Marks updated for ${n} student${n === 1 ? "" : "s"} who had already answered.`);
       router.push(backPath());
     } catch {
       setError("Failed to save question.");
@@ -211,8 +213,8 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
         )}
         {isEdit && published && lockedBy.length === 0 && (
           <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 ring-1 ring-amber-200">
-            This question is published — saving changes updates it immediately for future test attempts. Past
-            attempts already graded are not retroactively changed.
+            This question is published — saving changes updates it immediately. If the correct answer changes, marks
+            of students who already took a test with it are updated too.
           </p>
         )}
 
