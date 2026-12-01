@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { groqMediaConfigured, readQuestion } from "@/lib/groqMedia";
+import { composeQuestion, FIGURE_RULE, groqMediaConfigured, readQuestion } from "@/lib/groqMedia";
 import { extractPdf } from "@/lib/pdfExtract";
 import { saveBuffer } from "@/lib/storage";
 import Anthropic from "@anthropic-ai/sdk";
@@ -55,12 +55,13 @@ const TOOL_SCHEMA = {
           "symbols. If appropriate but no legible academic question is present, return an empty string. Always empty when " +
           "isAppropriate is false.",
       },
+      figure: { type: "string" as const, description: `Only when isAppropriate is true. ${FIGURE_RULE}` },
       reason: {
         type: "string" as const,
         description: "One short sentence: why this verdict (internal only, not shown to the student).",
       },
     },
-    required: ["isAppropriate", "extractedText", "reason"],
+    required: ["isAppropriate", "extractedText", "figure", "reason"],
   },
 };
 
@@ -91,10 +92,10 @@ async function reviewContent(content: Anthropic.MessageParam["content"]): Promis
   // A forced tool_choice can still come back empty if the model's own safety
   // layer refuses the request outright (extreme content) — fail closed.
   if (!call || call.type !== "tool_use") return { isAppropriate: false, text: "", reason: "Model declined to process the file." };
-  const input = call.input as { isAppropriate?: boolean; extractedText?: string; reason?: string };
+  const input = call.input as { isAppropriate?: boolean; extractedText?: string; figure?: string; reason?: string };
   return {
     isAppropriate: input.isAppropriate === true,
-    text: typeof input.extractedText === "string" ? input.extractedText : "",
+    text: composeQuestion(typeof input.extractedText === "string" ? input.extractedText : "", typeof input.figure === "string" ? input.figure : ""),
     reason: input.reason || "",
   };
 }

@@ -156,7 +156,7 @@ export default function DoubtsLayout({ children }: { children: React.ReactNode }
                       )}
                       <span className="shrink-0 text-[10px] text-[#8890A1]">{timeAgo(d.timeCreated)}</span>
                     </div>
-                    <div className="mt-0.5 truncate text-sm font-medium text-[#16233D]">{d.name.replace(/\$+([^$]*)\$+/g, "$1").replace(/\\(int|frac|sqrt|sum|pi|theta|alpha|beta|times|cdot)/g, (_, w) => ({ int: "∫", frac: "", sqrt: "√", sum: "∑", pi: "π", theta: "θ", alpha: "α", beta: "β", times: "×", cdot: "·" } as any)[w])}</div>
+                    <div className="mt-0.5 truncate text-sm font-medium text-[#16233D]">{d.name.replace(/\\text\{([^{}]*)\}/g, "$1").replace(/\$+([^$]*)\$+/g, "$1").replace(/\\(int|frac|sqrt|sum|pi|theta|alpha|beta|times|cdot)/g, (_, w) => ({ int: "∫", frac: "", sqrt: "√", sum: "∑", pi: "π", theta: "θ", alpha: "α", beta: "β", times: "×", cdot: "·" } as any)[w])}</div>
                   </Link>
                 );
               })
@@ -236,7 +236,8 @@ function AskDoubtModal({
         setError(d.error);
         return;
       }
-      const text = d.text;
+      // anything already typed is the student's own question about the picture
+      const text = [name.trim(), d.text].filter(Boolean).join("\n\n");
       setName(text);
       // Straight to the guided answer — no extra click. Aira already
       // re-shows the transcribed text as the doubt's title afterward, so a

@@ -1,6 +1,7 @@
 import { ObjectId, type Db } from "mongodb";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveBoardNames } from "@/lib/legacyBoard";
+import { fixLatexEscapes } from "@/lib/bareMath";
 
 // Shared AI Tutor ("Aira") core — used both by the doubt-creation flow
 // (auto-answers every new doubt) and any future manual re-ask affordance.
@@ -81,8 +82,9 @@ const ANSWER_TOOL = {
         steps: {
           type: "array",
           minItems: 1,
-          maxItems: 6,
-          description: "One or more steps, per the instructions above for the requested answer style.",
+          // no maxItems: the API rejects the whole answer when the model goes
+          // over, so extra steps are joined afterwards (tidySteps) instead
+          description: "One to six steps, per the instructions above for the requested answer style.",
           items: {
             type: "object",
             properties: {
@@ -137,13 +139,36 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // (function replacements: in a replacement string "$$" means a single "$")
 const denormalize = (s: string) =>
-  s.replace(/\\\[/g, () => "$$").replace(/\\\]/g, () => "$$").replace(/\\\(/g, () => "$").replace(/\\\)/g, () => "$");
+  fixLatexEscapes(s).replace(/\\\[/g, () => "$$").replace(/\\\]/g, () => "$$").replace(/\\\(/g, () => "$").replace(/\\\)/g, () => "$");
 const stripStepPrefix = (s: string) => s.replace(/^\s*step\s*\d+\s*[:.\-–—]?\s*/i, "");
 const plainAnswer = (text: string): GuidedAnswer => ({
   steps: [{ title: "Answer", body: text.trim() }],
   confidence: "low",
   reasoning: "Plain reply (not in the structured format).",
 });
+
+const MAX_STEPS = 6;
+
+function tidySteps(steps: AnswerStep[]): AnswerStep[] {
+  const all = steps.map((x) => ({ title: stripStepPrefix(denormalize(String(x.title || ""))), body: denormalize(String(x.body || "")) }));
+  if (all.length <= MAX_STEPS) return all;
+  const last = all.slice(MAX_STEPS - 1);
+  return [...all.slice(0, MAX_STEPS - 1), { title: last[0].title, body: last.map((x) => x.body).join("\n\n") }];
+}
+
+// "Failed to parse tool call arguments as JSON" is nearly always LaTeX written
+// with one backslash. Double those and read the answer anyway.
+export function salvageAnswer(generation: string): GuidedAnswer | null {
+  const repaired = generation.replace(/\\(\\|["\/]|u[0-9a-fA-F]{4}|n(?!abla|eq|ot\b|u\b))?/g, (m, ok) => (ok !== undefined ? m : "\\\\"));
+  try {
+    const outer = JSON.parse(repaired);
+    const a = typeof outer.arguments === "string" ? JSON.parse(outer.arguments) : outer.arguments || outer;
+    if (!Array.isArray(a.steps) || !a.steps.length) return null;
+    return { steps: tidySteps(a.steps), confidence: a.confidence === "high" ? "high" : "low", reasoning: String(a.reasoning || "") };
+  } catch {
+    return null;
+  }
+}
 
 // One answer from the model. Waits and retries when rate-limited (as Groq
 // tells us to), switches to the fallback model if the main one stays busy,
@@ -195,6 +220,8 @@ async function callModel(messages: ChatMessage[]): Promise<GuidedAnswer & { mode
       // wrote a normal reply — use it rather than throwing it away.
       try {
         const fg = JSON.parse(text)?.error?.failed_generation;
+        const saved = typeof fg === "string" ? salvageAnswer(fg) : null;
+        if (saved) return { ...saved, model };
         if (typeof fg === "string" && fg.trim().length > 15 && !fg.trim().startsWith("{")) return { ...plainAnswer(denormalize(fg)), model };
       } catch {}
       continue; // e.g. arguments that weren't valid JSON — sampling noise, a fresh try works
@@ -212,7 +239,7 @@ async function callModel(messages: ChatMessage[]): Promise<GuidedAnswer & { mode
         lastErr = "no steps";
         continue;
       }
-      parsed.steps = parsed.steps.map((x) => ({ title: stripStepPrefix(denormalize(String(x.title || ""))), body: denormalize(String(x.body || "")) }));
+      parsed.steps = tidySteps(parsed.steps);
       return { ...parsed, confidence: parsed.confidence === "high" ? "high" : "low", model };
     } catch (e: any) {
       lastErr = `bad reply: ${e?.message || e}`;

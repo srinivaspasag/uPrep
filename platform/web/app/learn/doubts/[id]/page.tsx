@@ -7,6 +7,7 @@ import GuidedAnswer, { type AnswerStep } from "@/components/GuidedAnswer";
 import RelatedContent, { AiraRecommendedVideo, type RelatedItem } from "@/components/RelatedContent";
 import { AiraAvatar } from "../layout";
 import MathText from "@/components/MathText";
+import { wrapBareMath } from "@/lib/bareMath";
 import { CameraIcon, photoMarkdown, readQuestionFile, useVoiceRecorder } from "@/components/AskInputs";
 
 type Answer = {
@@ -289,7 +290,7 @@ export default function DoubtConversationPage() {
   const bubble = (a: Answer) =>
     a.isMine && !a.isAi ? (
       <div key={a.id} className="mt-5 flex justify-end">
-        <MathText className="block max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white [&_img]:rounded-lg [&_img]:bg-white">{a.content}</MathText>
+        <MathText className="block max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white [&_img]:rounded-lg [&_img]:bg-white">{wrapBareMath(a.content)}</MathText>
       </div>
     ) : a.isAi ? (
       <div key={a.id} className="mt-5 flex items-start gap-2.5" data-testid="aira-reply">
@@ -332,8 +333,8 @@ export default function DoubtConversationPage() {
           {/* Question, as a chat bubble on the right — this is "your message". */}
           <div className="mt-4 flex justify-end">
             <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#16233D] px-4 py-3 text-sm text-white">
-              <MathText className="block font-medium">{doubt.name}</MathText>
-              {doubt.content && <MathText className="mt-1 block whitespace-pre-wrap text-white/80 [&_img]:rounded-lg [&_img]:bg-white">{doubt.content}</MathText>}
+              <MathText className="block whitespace-pre-wrap font-medium">{wrapBareMath(doubt.name)}</MathText>
+              {doubt.content && <MathText className="mt-1 block whitespace-pre-wrap text-white/80 [&_img]:rounded-lg [&_img]:bg-white">{wrapBareMath(doubt.content)}</MathText>}
             </div>
           </div>
           {doubt.subject && <div className="mt-1.5 text-right text-[11px] text-[#8890A1]">{doubt.subject}</div>}

@@ -1,7 +1,10 @@
 // Ask Aira by photo or by voice, through the same Groq account as Aira:
 //  - readQuestion: a picture-reading model checks the photo is fine for a
-//    school platform and writes out the question in it (maths as $…$)
+//    school platform, writes out the question in it (maths as $…$) and
+//    describes any diagram or object, since Aira only receives text
 //  - transcribe: speech → text (Whisper)
+import { fixLatexEscapes } from "@/lib/bareMath";
+
 const KEY = process.env.GROQ_API_KEY || "";
 const BASE = (process.env.GROQ_URL || "https://api.groq.com/openai/v1/chat/completions").replace(/\/chat\/completions$/, "");
 const VISION_MODEL = process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b";
@@ -9,13 +12,28 @@ const SPEECH_MODEL = process.env.GROQ_SPEECH_MODEL || "whisper-large-v3-turbo";
 
 export const groqMediaConfigured = () => !!KEY;
 
+export const FIGURE_RULE =
+  "figure: when the picture has a diagram, graph, circuit, chemical structure, apparatus, specimen or an object a " +
+  "student could be studying, describe it completely enough for a tutor who cannot see it — what it is, every label, " +
+  "value, unit and arrow, and how the parts are connected or arranged. Otherwise (plain text, people, selfies or " +
+  "unrelated photos) figure is an empty string.";
+
+// What Aira is asked, from the written question and/or the figure.
+export function composeQuestion(text: string, figure: string): string {
+  const t = fixLatexEscapes(text).trim();
+  const f = fixLatexEscapes(figure).trim();
+  if (!f) return t;
+  return t ? `${t}\n\nFigure: ${f}` : `Explain what this picture shows and the idea behind it.\n\nIn the picture: ${f}`;
+}
+
 const REVIEW =
   "A student uploaded this to a study-help chat to ask a question about it. Reply with JSON only: " +
-  '{"isAppropriate": boolean, "extractedText": string, "reason": string}. ' +
+  '{"isAppropriate": boolean, "extractedText": string, "figure": string, "reason": string}. ' +
   "isAppropriate is false for sexual/adult content, nudity, graphic violence, hate symbols or anything else unsuitable " +
   "for school students — even if it also has a question. Only when appropriate, extractedText is the academic question " +
   "written out exactly as the student would type it, including all options; write every formula as LaTeX between $ signs " +
-  "(e.g. $\\frac{a}{b}$, $x^2$). If there is no legible question, extractedText is an empty string. reason: one short sentence.";
+  "(e.g. $\\frac{a}{b}$, $x^2$). If there is no written question, extractedText is an empty string. " + FIGURE_RULE +
+  " reason: one short sentence.";
 
 export async function readQuestion(input: { image?: { mime: string; base64: string }; text?: string }) {
   const content: any[] = [{ type: "text", text: REVIEW + (input.text ? `\n\nDocument content:\n${input.text.slice(0, 12000)}` : "") }];
@@ -39,7 +57,7 @@ export async function readQuestion(input: { image?: { mime: string; base64: stri
     const json = msg.slice(msg.indexOf("{"), msg.lastIndexOf("}") + 1);
     try {
       const v = JSON.parse(json);
-      return { isAppropriate: v.isAppropriate === true, text: typeof v.extractedText === "string" ? v.extractedText.trim() : "", reason: String(v.reason || "") };
+      return { isAppropriate: v.isAppropriate === true, text: composeQuestion(typeof v.extractedText === "string" ? v.extractedText : "", typeof v.figure === "string" ? v.figure : ""), reason: String(v.reason || "") };
     } catch {
       last = "reply was not JSON";
     }
