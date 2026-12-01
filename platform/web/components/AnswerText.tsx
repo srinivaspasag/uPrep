@@ -1,6 +1,7 @@
 "use client";
 
 import katex from "katex";
+import { wrapBareMath } from "@/lib/bareMath";
 import { useMemo } from "react";
 
 // Renders chat-style answer text (AI Tutor + human doubt answers): light
@@ -97,7 +98,7 @@ function renderInline(line: string, lookup: string[]): string {
 
 function renderToHtml(input: string): string {
   if (!input) return "";
-  const { text: withPlaceholders, lookup } = extractMath(normalizeDelimiters(input));
+  const { text: withPlaceholders, lookup } = extractMath(wrapBareMath(normalizeDelimiters(input)));
   const lines = withPlaceholders.split("\n");
   const html: string[] = [];
   let listBuffer: { type: "ol" | "ul"; items: string[] } | null = null;
