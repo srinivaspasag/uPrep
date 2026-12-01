@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ObjectId, Long } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { normalizeDifficulty } from "@/lib/difficulty";
+import { regradeQuestion } from "@/lib/regrade";
 
 export const dynamic = "force-dynamic";
 
@@ -116,6 +117,9 @@ export async function POST(req: NextRequest) {
           },
         }
       );
+
+      // Publishing again can carry a corrected key.
+      await regradeQuestion(db, hexId);
 
       results.push({ id, status: "PUBLISHED" });
     } catch (e: any) {
