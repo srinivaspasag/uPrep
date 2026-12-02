@@ -147,6 +147,18 @@ export default function TestForm({ testId }: { testId: string }) {
     return [...inTest, ...pool.filter((q) => !pos.has(q.id))];
   }, [pool, testQIds]);
 
+  // Only a window of the bank is drawn at a time. Found live: an org that can
+  // pick from a big shared bank (thousands of questions) froze the browser
+  // ("Page Unresponsive") because every question was drawn with the maths
+  // renderer at once. Ticked questions stay in the test even when not drawn.
+  const [search, setSearch] = useState("");
+  const [shown, setShown] = useState(40);
+  useEffect(() => setShown(40), [search, boardIds]);
+  const visiblePool = useMemo(() => {
+    const t = search.trim().toLowerCase();
+    return t ? orderedPool.filter((q) => (q.text || "").toLowerCase().includes(t)) : orderedPool;
+  }, [orderedPool, search]);
+
   const typesInPool = useMemo(() => Array.from(new Set(pool.map((q) => q.type))).sort(), [pool]);
   const pickedByType = useMemo(() => {
     const poolById = new Map(pool.map((q) => [q.id, q]));
@@ -443,8 +455,16 @@ export default function TestForm({ testId }: { testId: string }) {
                   </div>
                 )}
 
+                {pool.length > 40 && (
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={`Search ${pool.length} questions by text…`}
+                    className="mt-3 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500"
+                  />
+                )}
                 <div className="mt-3 space-y-2">
-                  {orderedPool.map((q, i) => (
+                  {visiblePool.slice(0, shown).map((q, i) => (
                     <label
                       key={q.id}
                       className="flex cursor-pointer items-start gap-3 rounded-md border border-slate-200 px-3 py-2 hover:bg-slate-50"
@@ -485,6 +505,15 @@ export default function TestForm({ testId }: { testId: string }) {
                       </Link>
                     </label>
                   ))}
+                  {visiblePool.length > shown && (
+                    <button
+                      type="button"
+                      onClick={() => setShown((n) => n + 40)}
+                      className="w-full rounded-md border border-slate-300 py-2 text-sm text-slate-600 hover:bg-slate-50"
+                    >
+                      Show 40 more ({visiblePool.length - shown} not shown)
+                    </button>
+                  )}
                 </div>
               </div>
             </>
@@ -500,8 +529,8 @@ export default function TestForm({ testId }: { testId: string }) {
                   has to be fixable after students have started — that's when
                   it usually gets noticed. */}
               <p className="mt-1 text-xs text-slate-500">
-                You can still correct a question's wording, options or solution. A corrected answer key
-                only applies to attempts submitted after the change.
+                You can still correct a question's wording, options or solution. Saving a corrected answer key
+                also updates the marks of students who already submitted.
               </p>
               <div className="mt-3 space-y-2">
                 {testQIds.map((id, i) => {
