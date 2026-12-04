@@ -21,6 +21,7 @@ type AddQuestionBody = {
   type: QType;
   options?: string[];
   correct?: number[]; // option indices for SCQ/MCQ/PARA
+  acceptAny?: boolean; // SCQ with several accepted answers (B or C)
   numericAnswers?: string[]; // for NUMERIC
   matrixPairs?: string[]; // for MATRIX, e.g. "A-3"
   paragraph?: string; // for PARA
@@ -65,8 +66,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "At least 2 options required" }, { status: 400 });
     if (correct.length < 1)
       return NextResponse.json({ error: "Mark the correct answer" }, { status: 400 });
-    if (type === "SCQ" && correct.length !== 1)
-      return NextResponse.json({ error: "Single-correct must have exactly one answer" }, { status: 400 });
+    if (type === "SCQ" && correct.length !== 1 && !(b.acceptAny === true && correct.length > 1))
+      return NextResponse.json({ error: "Single-correct needs exactly one answer (tick \"Accept more than one\" to allow several)" }, { status: 400 });
     storedOptions = options;
     answer = correct.map((i) => String(i));
   } else if (type === "NUMERIC") {

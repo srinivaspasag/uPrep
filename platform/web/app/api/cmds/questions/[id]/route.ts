@@ -69,6 +69,7 @@ type EditBody = {
   type: QType;
   options?: string[];
   correct?: number[];
+  acceptAny?: boolean;
   numericAnswers?: string[];
   matrixPairs?: string[];
   paragraph?: string;
@@ -145,8 +146,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (options.filter(Boolean).length < 2)
       return NextResponse.json({ error: "At least 2 options required" }, { status: 400 });
     if (correct.length < 1) return NextResponse.json({ error: "Mark the correct answer" }, { status: 400 });
-    if (type === "SCQ" && correct.length !== 1)
-      return NextResponse.json({ error: "Single-correct must have exactly one answer" }, { status: 400 });
+    if (type === "SCQ" && correct.length !== 1 && !(b.acceptAny === true && correct.length > 1))
+      return NextResponse.json({ error: "Single-correct needs exactly one answer (tick \"Accept more than one\" to allow several)" }, { status: 400 });
     storedOptions = options;
     answer = correct.map((i) => String(i));
   } else if (type === "NUMERIC") {

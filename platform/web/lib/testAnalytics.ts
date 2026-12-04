@@ -423,6 +423,7 @@ export async function testAnalytics(db: any, orgId: string, testId: string, stud
         correctPercent: graded > 0 ? Math.round((b.correct / graded) * 1000) / 10 : 0,
         avgTimeSec: b.attempts > 0 ? Math.round((b.timeSum / b.attempts) * 10) / 10 : 0,
         marks: marks[id] || null,
+        grace: Array.isArray(testDoc?.graceQIds) && testDoc.graceQIds.map(String).includes(id),
         // Who got it right, with the time each spent on it — legacy's
         // "click the count, see the list + time taken" drill-down.
         correctStudents: Array.from(b.correctUserIds).map((uid) => {

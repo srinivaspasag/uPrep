@@ -49,6 +49,8 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
   const [type, setType] = useState<QType>("SCQ");
   const [options, setOptions] = useState<string[]>(["", "", "", ""]);
   const [correct, setCorrect] = useState<number[]>([]);
+  // Single-correct question with more than one accepted answer ("B or C").
+  const [acceptAny, setAcceptAny] = useState(false);
   const [numeric, setNumeric] = useState("");
   const [paragraph, setParagraph] = useState("");
   const [matrixPairs, setMatrixPairs] = useState("");
@@ -90,6 +92,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
         setParagraph(q.paragraph || "");
         setOptions(q.options && q.options.length ? q.options : ["", "", "", ""]);
         setCorrect(Array.isArray(q.correct) ? q.correct : []);
+        setAcceptAny(q.type === "SCQ" && Array.isArray(q.correct) && q.correct.length > 1);
         setNumeric((q.numericAnswers || []).join(", "));
         setMatrixPairs((q.matrixPairs || []).join(", "));
         setSolution(q.solution || "");
@@ -115,7 +118,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
     setCorrect((prev) => prev.filter((c) => c !== i).map((c) => (c > i ? c - 1 : c)));
   }
   function toggleCorrect(i: number) {
-    if (type === "MCQ") setCorrect((prev) => (prev.includes(i) ? prev.filter((c) => c !== i) : [...prev, i]));
+    if (type === "MCQ" || (type === "SCQ" && acceptAny)) setCorrect((prev) => (prev.includes(i) ? prev.filter((c) => c !== i) : [...prev, i]));
     else setCorrect([i]);
   }
 
@@ -143,6 +146,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
       if (correct.length < 1) return setError("Mark the correct answer.");
       payload.options = clean;
       payload.correct = correct;
+      if (type === "SCQ" && acceptAny) payload.acceptAny = true;
       if (type === "PARA") payload.paragraph = paragraph.trim();
     } else if (type === "NUMERIC") {
       const nums = numeric.split(",").map((n) => n.trim()).filter(Boolean);
@@ -332,6 +336,19 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                     (mark the correct {type === "MCQ" ? "answers" : "answer"})
                   </span>
                 </label>
+                {type === "SCQ" && (
+                  <label className="mr-4 flex items-center gap-1.5 text-xs text-slate-600" title="A student who picks any one of the ticked options gets full marks">
+                    <input
+                      type="checkbox"
+                      checked={acceptAny}
+                      onChange={(e) => {
+                        setAcceptAny(e.target.checked);
+                        if (!e.target.checked) setCorrect((c) => c.slice(0, 1));
+                      }}
+                    />
+                    Accept more than one answer (e.g. B or C)
+                  </label>
+                )}
                 <button type="button" onClick={addOption} className="text-sm text-blue-600 hover:underline">
                   + Add option
                 </button>
@@ -357,7 +374,7 @@ export default function QuestionForm({ questionId }: { questionId?: string }) {
                   <div key={i}>
                     <div className="flex items-center gap-3">
                       <input
-                        type={type === "MCQ" ? "checkbox" : "radio"}
+                        type={type === "MCQ" || (type === "SCQ" && acceptAny) ? "checkbox" : "radio"}
                         name="correct"
                         checked={correct.includes(i)}
                         onChange={() => toggleCorrect(i)}

@@ -124,6 +124,10 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [resumed, setResumed] = useState(false);
   const [alreadyAttempted, setAlreadyAttempted] = useState(false);
+  // The test's time window has closed and this student never started it.
+  const [ended, setEnded] = useState(false);
+  // An admin switched on the hall PIN: the student enters it before the test opens.
+  const [pinRequired, setPinRequired] = useState(false);
   // Test password: questions arrive only after the student enters it.
   const [locked, setLocked] = useState<{ questionCount: number } | null>(null);
   const [pw, setPw] = useState("");
@@ -188,6 +192,13 @@ export default function TestPage({ params }: { params: { id: string } }) {
         }
         setTest(d.test);
         setQuestions(d.questions || []);
+        if (d.ended) setEnded(true);
+        // The exam PIN comes first — even for a saved attempt. Nothing resumes
+        // until the student enters it.
+        if (d.pinRequired) {
+          setPinRequired(true);
+          return;
+        }
         if (d.locked) setLocked({ questionCount: d.questionCount || 0 });
         // Resume a paused attempt if one was saved.
         const prog = p?.progress;
@@ -233,6 +244,22 @@ export default function TestPage({ params }: { params: { id: string } }) {
       .finally(() => setLoading(false));
   }, [params.id, router]);
 
+  // Right exam PIN: load the now-unlocked test and go straight to the
+  // instructions — no second "Start Test" click.
+  async function afterPin() {
+    if (!session) return window.location.reload();
+    const d = await fetch(`/api/tests/${params.id}?userId=${encodeURIComponent(session.id)}`).then((r) => r.json()).catch(() => null);
+    if (!d || d.error || d.ended || d.pinRequired || !(d.questions || []).length) return window.location.reload();
+    // Someone who had already started comes back to their saved attempt.
+    const prog = await fetch(`/api/tests/${params.id}/progress`).then((r) => r.json()).catch(() => null);
+    if (prog?.progress) return window.location.reload();
+    setTest(d.test);
+    setQuestions(d.questions);
+    setEnded(false);
+    setPinRequired(false);
+    setPhase("instructions");
+  }
+
   async function unlock() {
     if (!session || !pw.trim()) return;
     setUnlocking(true);
@@ -274,6 +301,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
       });
       // follow the server's clock (it is fixed when the exam starts)
       const d = await r.json().catch(() => null);
+      if (r.status === 403 && (d?.pinRequired || d?.ended)) return lockOut(d);
       if (typeof d?.left === "number" && Math.abs(d.left - (deadlineRef.current - Date.now()) / 1000) > 2) setTimeLeft(d.left);
     } catch {
       // offline — the local clock keeps counting; the next save catches up
@@ -448,7 +476,27 @@ export default function TestPage({ params }: { params: { id: string } }) {
     [sections, answers, marked, visited]
   );
 
-  function beginAttempt() {
+  // The PIN may have been switched on (or the test closed) after this page was
+  // opened. Drop back to the PIN / ended screen and hold the questions back.
+  function lockOut(d: { pinRequired?: boolean; ended?: boolean }) {
+    setQuestions([]);
+    setAnswers({});
+    setPinRequired(!!d.pinRequired);
+    setEnded(!!d.ended);
+    setPhase("landing");
+  }
+
+  // "Start Test" on the first page: the exam PIN is asked right here, before the
+  // instructions and their tick box.
+  async function startFromLanding() {
+    const chk = await fetch(`/api/tests/${params.id}`).then((r) => r.json()).catch(() => null);
+    if (chk && (chk.pinRequired || chk.ended)) return lockOut(chk);
+    setPhase("instructions");
+  }
+
+  async function beginAttempt() {
+    const chk = await fetch(`/api/tests/${params.id}`).then((r) => r.json()).catch(() => null);
+    if (chk && (chk.pinRequired || chk.ended)) return lockOut(chk);
     setTimeLeft((test?.durationMin || 0) * 60);
     const firstQ = currentQId || sections[0]?.questions[0]?.id || null;
     if (firstQ) {
@@ -574,7 +622,28 @@ export default function TestPage({ params }: { params: { id: string } }) {
           phase === "attempt" || phase === "confirm" ? "max-w-6xl" : phase === "result" ? "max-w-5xl" : "max-w-3xl"
         }`}
       >
-        {phase === "landing" && (
+        {phase === "landing" && ended && (
+          <div className="rounded-xl bg-white p-8 shadow-sm ring-1 ring-black/5">
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">ENDED</span>
+            <h1 className="mt-3 text-2xl font-semibold text-slate-800">{test.name}</h1>
+            <p className="mt-4 text-slate-600">
+              This test&apos;s time is over, so it can&apos;t be taken now. You can practise it — practice doesn&apos;t count
+              towards your marks or rank.
+            </p>
+            <Link href={`/practice/${params.id}`} className="mt-6 inline-block rounded-md bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+              Practice this test
+            </Link>
+          </div>
+        )}
+        {phase === "landing" && !ended && pinRequired && (
+          <div className="rounded-xl bg-white p-8 shadow-sm ring-1 ring-black/5">
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">TEST</span>
+            <h1 className="mt-3 text-2xl font-semibold text-slate-800">{test.name}</h1>
+            <p className="mt-4 text-slate-600">Enter the 4-digit PIN your invigilator tells you to start this test.</p>
+            <HallPin testId={String(params.id)} onOpened={afterPin} />
+          </div>
+        )}
+        {phase === "landing" && !ended && !pinRequired && (
           <div className="rounded-xl bg-white p-8 shadow-sm ring-1 ring-black/5">
             <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
               TEST
@@ -630,7 +699,7 @@ export default function TestPage({ params }: { params: { id: string } }) {
               </div>
             ) : (
               <button
-                onClick={() => setPhase("instructions")}
+                onClick={startFromLanding}
                 disabled={questions.length === 0}
                 className="mt-8 w-full rounded-md bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
               >
@@ -1410,4 +1479,47 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <div className="min-h-screen flex flex-col items-center justify-center text-slate-500">{children}</div>;
+}
+
+// 4-digit exam PIN the invigilator reads out in the hall (admin-only on the CMDS
+// side; expires with the exam). Right PIN -> the page reloads with the test open.
+function HallPin({ testId, onOpened }: { testId: string; onOpened: () => void }) {
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mt-6 rounded-lg bg-blue-50 p-4 ring-1 ring-blue-200">
+      <div className="text-sm font-medium text-blue-900">Exam PIN</div>
+      <p className="mt-1 text-xs text-blue-800">Enter the 4-digit PIN your invigilator tells you.</p>
+      <div className="mt-3 flex items-center gap-2">
+        <input
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+          inputMode="numeric"
+          placeholder="----"
+          data-testid="resit-input"
+          className="w-28 rounded-md border border-slate-300 px-3 py-2 text-center font-mono text-xl tracking-[0.4em]"
+        />
+        <button
+          disabled={pin.length !== 4 || busy}
+          onClick={async () => {
+            setBusy(true);
+            setErr("");
+            const r = await fetch(`/api/tests/${testId}/resit`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pin }),
+            }).then((x) => x.json());
+            setBusy(false);
+            if (r.ok) onOpened();
+            else setErr(r.error || "Couldn't check the PIN.");
+          }}
+          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          Open test
+        </button>
+      </div>
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+    </div>
+  );
 }

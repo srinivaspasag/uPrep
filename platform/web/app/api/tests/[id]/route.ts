@@ -3,6 +3,8 @@ import { ObjectId } from "mongodb";
 import { fetchTestPayload } from "@/lib/test-payload";
 import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
+import { isStaff } from "@/lib/roles";
+import { testWindow, pinGate } from "@/lib/testWindow";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +53,43 @@ export async function GET(
         }
       } catch {
         /* fall back to VISIBLE / not-attempted if the direct read fails */
+      }
+    }
+
+    // Closed window: a student who never started can't open the test any more
+    // (it would count in the results). They get the "ended" message and can
+    // practise it instead (/api/tests/[id]/practice). Started attempts and
+    // staff previews are unaffected.
+    if (!alreadyAttempted && userId && !isStaff(session.profile)) {
+      try {
+        const db = await getDb();
+        const w = await testWindow(db, orgId, id, userId);
+        if (w.state === "ended") {
+          const started = await db.collection("testprogress").findOne({ userId, testId: id }, { projection: { _id: 1 } });
+          if (!started)
+            return NextResponse.json({
+              test: { ...test, resultVisibility },
+              questions: [],
+              questionCount: questions.length,
+              ended: true,
+              endedAt: w.endAt,
+              alreadyAttempted,
+            });
+        }
+      } catch {
+        /* if the window can't be read, don't block the student */
+      }
+    }
+
+    // Exam PIN: an admin has switched on the hall PIN for this test — nothing
+    // loads until the student enters it.
+    if (!alreadyAttempted && userId && !isStaff(session.profile)) {
+      try {
+        const db = await getDb();
+        if ((await pinGate(db, orgId, id, userId)) === "needs_pin")
+          return NextResponse.json({ test: { ...test, resultVisibility }, questions: [], questionCount: questions.length, pinRequired: true, alreadyAttempted });
+      } catch {
+        /* if the PIN can't be read, don't block the student */
       }
     }
 

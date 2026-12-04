@@ -48,6 +48,19 @@ export async function GET(req: NextRequest) {
       .limit(5000)
       .toArray();
 
+    // Tests this student has already finished — an ended test they never took
+    // is a "missed" test: it stays in the list for practice (no marks).
+    const finishedIds = new Set<string>();
+    if (!staff) {
+      const fin: any[] = await db
+        .collection("userentityattempts")
+        .find({ userId: session.id, "entity.type": "TEST", finished: true })
+        .project({ "entity.id": 1 })
+        .toArray();
+      for (const f of fin) finishedIds.add(String(f.entity?.id));
+    }
+    const missedKeep = 90 * 24 * 60 * 60 * 1000; // missed tests stay for 90 days
+
     const items = (docs as any[])
       .filter((s) => {
         const secs = Array.isArray(s.sectionIds) ? s.sectionIds : [];
@@ -70,9 +83,15 @@ export async function GET(req: NextRequest) {
           startsInMs: startAt ? startAt - now : null,
           endsInMs: endAt ? endAt - now : null,
           canStart: status === "LIVE",
+          missed: !staff && status === "ENDED" && !finishedIds.has(String(s.testId)),
+          attempted: finishedIds.has(String(s.testId)),
         };
       })
-      .filter((s) => s.status !== "ENDED" || (s.endAt && now - s.endAt < grace));
+      .filter((s) => {
+        if (s.status !== "ENDED") return true;
+        if (s.missed) return !!s.endAt && now - s.endAt < missedKeep;
+        return !!s.endAt && now - s.endAt < grace;
+      });
 
     return NextResponse.json({ items }, { headers: { "Cache-Control": "no-store, private", Vary: "Cookie" } });
   } catch (e: any) {
