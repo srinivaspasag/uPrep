@@ -81,7 +81,7 @@ export async function regradeQuestion(db: Db, qId: string): Promise<{ changed: n
   const tests: any[] = await db
     .collection("tests")
     .find({ _id: { $in: testIds.map((id) => new ObjectId(id)) } })
-    .project({ enablePartialMarks: 1, partialMarksQTypes: 1, oneOrMoreMarksQTypes: 1 })
+    .project({ enablePartialMarks: 1, partialMarksQTypes: 1, oneOrMoreMarksQTypes: 1, graceQIds: 1 })
     .toArray();
   const testById = new Map(tests.map((t) => [String(t._id), t]));
 
@@ -90,7 +90,12 @@ export async function regradeQuestion(db: Db, qId: string): Promise<{ changed: n
   for (const row of rows) {
     const attempt = attemptById.get(String(row.attemptId));
     if (!attempt || isBlank(row)) continue;
-    const verdict = judge(type, row.answerGiven.map(String), key, testById.get(String(attempt.entity.id)));
+    const testDoc = testById.get(String(attempt.entity.id));
+    // Grace marks: this question was given to everyone who attempted it, so any
+    // chosen option counts as correct (switching grace off restores the real
+    // verdict, because the key is judged again from scratch here).
+    const graced = Array.isArray(testDoc?.graceQIds) && testDoc.graceQIds.map(String).includes(qId);
+    const verdict: Verdict = graced ? "CORRECT" : judge(type, row.answerGiven.map(String), key, testDoc);
     if (verdict === String(row.isCorrect || "").toUpperCase()) continue;
     students.add(String(attempt.userId));
     ops.push({
@@ -103,4 +108,26 @@ export async function regradeQuestion(db: Db, qId: string): Promise<{ changed: n
   }
   if (ops.length) await db.collection("userquestionattempts").bulkWrite(ops);
   return { changed: ops.length, students: students.size };
+}
+
+// A finished attempt on a test that has graced questions: every graced question
+// the student answered becomes correct. Run after each submit, because the live
+// grader knows nothing about grace.
+export async function graceAttempt(db: Db, attemptId: string, test: any): Promise<number> {
+  const graced: string[] = Array.isArray(test?.graceQIds) ? test.graceQIds.map(String) : [];
+  if (!graced.length || !attemptId) return 0;
+  const rows: any[] = await db
+    .collection("userquestionattempts")
+    .find({ attemptId, qId: { $in: graced }, isJudgeable: true, manualGraded: { $ne: true } })
+    .toArray();
+  const ops = rows
+    .filter((r) => !isBlank(r) && String(r.isCorrect || "").toUpperCase() !== "CORRECT")
+    .map((r) => ({
+      updateOne: {
+        filter: { _id: r._id },
+        update: { $set: { isCorrect: "CORRECT", originalIsCorrect: r.originalIsCorrect || r.isCorrect, regradedAt: Date.now() } },
+      },
+    }));
+  if (ops.length) await db.collection("userquestionattempts").bulkWrite(ops);
+  return ops.length;
 }

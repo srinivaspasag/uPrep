@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
 import { secondsLeft, testDurationMs } from "@/lib/examClock";
+import { isStaff } from "@/lib/roles";
+import { testWindow, pinGate } from "@/lib/testWindow";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -69,6 +71,16 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const existing: any = await db
       .collection(PROGRESS_COLL)
       .findOne({ userId: uid, testId: params.id }, { projection: { deadline: 1, remaining: 1 } });
+    // Window closed and no attempt under way: nothing may be started now.
+    if (!existing) {
+      const sess = await sessionFromReq(req);
+      if (sess?.orgId && !isStaff(sess.profile)) {
+        const w = await testWindow(db, sess.orgId, params.id, uid);
+        if (w.state === "ended") return NextResponse.json({ ok: false, ended: true, error: "This test has ended." }, { status: 403 });
+        if ((await pinGate(db, sess.orgId, params.id, uid)) === "needs_pin")
+          return NextResponse.json({ ok: false, pinRequired: true, error: "Enter the exam PIN to start." }, { status: 403 });
+      }
+    }
     // Already submitted: a late autosave must not re-open the attempt.
     if (!existing) {
       const done = await db

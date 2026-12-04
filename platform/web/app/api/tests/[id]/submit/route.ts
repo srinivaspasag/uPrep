@@ -4,6 +4,9 @@ import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
 import { ObjectId } from "mongodb";
 import { summarize, type ScoreSummary } from "@/lib/testScore";
+import { isStaff } from "@/lib/roles";
+import { graceAttempt } from "@/lib/regrade";
+import { testWindow, pinGate } from "@/lib/testWindow";
 
 export const dynamic = "force-dynamic";
 
@@ -78,6 +81,30 @@ export async function POST(
   }
 
   try {
+    // Window closed: only an attempt that was already under way may still be
+    // submitted — a saved in-progress copy, or an offline attempt the device
+    // started before the end time. Anything else would be a late attempt that
+    // counts in the results.
+    if (!isStaff(session.profile)) {
+      const db = await getDb();
+      const w = await testWindow(db, orgId, entityId, userId);
+      if (w.state === "ended") {
+        const underWay = await db.collection("testprogress").findOne({ userId, testId: entityId }, { projection: { _id: 1 } });
+        const offlineInTime = offline && deviceStartedAt !== null && w.endAt !== null && deviceStartedAt <= w.endAt;
+        if (!underWay && !offlineInTime)
+          return NextResponse.json(
+            { error: "This test has ended, so it can't be submitted now. You can practise it from your Tests page.", ended: true },
+            { status: 403 }
+          );
+      }
+    }
+    if (!isStaff(session.profile)) {
+      const db = await getDb();
+      const needs = (await pinGate(db, orgId, entityId, userId, { allowStarted: true })) === "needs_pin";
+      const offlineOk = offline && deviceStartedAt !== null;
+      if (needs && !offlineOk)
+        return NextResponse.json({ error: "Enter the exam PIN to start this test.", pinRequired: true }, { status: 403 });
+    }
     const start = await post("/analytics/startAttempt", {});
     const attemptId = start?.result?.info?.id;
     if (!attemptId) {
@@ -146,6 +173,15 @@ export async function POST(
     }
 
     await post("/analytics/endAttempt", { attemptId });
+
+    // Questions the admin gave grace marks on count as correct for this attempt.
+    try {
+      const db = await getDb();
+      const t = ObjectId.isValid(entityId) ? await db.collection("tests").findOne({ _id: new ObjectId(entityId) }, { projection: { graceQIds: 1 } }) : null;
+      if (t) await graceAttempt(db, String(attemptId), t);
+    } catch {
+      /* non-fatal: the admin can press Grace again to re-apply */
+    }
 
     // The attempt is finished: drop the saved pause state here rather than
     // relying on the browser to do it, so Aira (lib/examLock) reopens.

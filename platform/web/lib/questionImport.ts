@@ -59,11 +59,17 @@ export function splitQuestionBlocks(text: string): { num: number; text: string; 
   const re = parenIsOptionStyle(text)
     ? /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.]\s+|(?:^|\s)(\d{1,3})\]\s+/gi
     : /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.)]\s+|(?:^|\s)(\d{1,3})\]\s+/gi;
-  const raw = Array.from(text.matchAll(re)).map((m) => ({
+  let raw = Array.from(text.matchAll(re)).map((m) => ({
     num: parseInt((m[1] ?? m[2] ?? m[3]) as string, 10),
+    digits: String(m[1] ?? m[2] ?? m[3]),
     index: m.index ?? 0,
     length: m[0].length,
   }));
+  // Zero-padded paper ("01." … "30.", options "1." … "4."): a plain "1." is an
+  // option, not question 1 — only "01." starts a question below 10.
+  if (raw.filter((m) => m.digits.length === 2 && m.digits[0] === "0").length >= 3) {
+    raw = raw.filter((m) => m.num >= 10 || m.digits.startsWith("0"));
+  }
   // Section headings, with their position in the text.
   const heads: { index: number; end: number; text: string }[] = [];
   {
@@ -114,6 +120,10 @@ const OPTION_MARKER_SETS: MarkerSet[] = [
   { markers: ["a.", "b.", "c.", "d."], bare: true },
   { markers: ["(1)", "(2)", "(3)", "(4)"], bare: false },
   { markers: ["1)", "2)", "3)", "4)"], bare: true },
+  // "1. Option  2. Option …" — papers that number options with dots and their
+  // questions "01." … "30." (found live: DT-65 BOTANY). Last in the list, so
+  // a)–d) / 1)–4) papers are unaffected unless this run starts later.
+  { markers: ["1.", "2.", "3.", "4."], bare: true },
 ];
 
 // Index of the last occurrence of `marker` starting before `before`.

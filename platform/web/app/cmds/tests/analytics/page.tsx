@@ -35,6 +35,7 @@ type PerQuestion = {
   notAttempted: number;
   correctPercent: number;
   avgTimeSec: number;
+  grace?: boolean;
   correctStudents: QuestionStudent[];
   wrongStudents: QuestionStudent[];
 };
@@ -238,6 +239,28 @@ export default function TestAnalyticsPage() {
     setDetail(d);
     setDetailLoading(false);
     loadMonitor(testId);
+  }
+
+  // Grace marks: give (or take back) full marks for one question to everyone who
+  // attempted it. Marks and ranks update straight away.
+  async function toggleGrace(q: PerQuestion) {
+    if (!selected) return;
+    const on = !q.grace;
+    const msg = on
+      ? `Give grace marks for ${q.label}?\n\nEveryone who attempted it (chose any option) gets it as correct. Marks and ranks update now. You can undo this.`
+      : `Take back the grace marks for ${q.label}?\n\nAnswers are marked against the answer key again.`;
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    const r = await fetch(`/api/cmds/tests/${selected}/grace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ qId: q.qId, on }),
+    }).then((x) => x.json());
+    setBusy(false);
+    if (r.error) return window.alert(r.error);
+    const d = await (await fetch(`/api/cmds/tests/analytics?testId=${encodeURIComponent(selected)}`)).json();
+    setDetail(d);
+    window.alert(on ? `Done. ${r.students} student${r.students === 1 ? "" : "s"} got marks they did not have.` : `Done. ${r.students} student${r.students === 1 ? "" : "s"} went back to their real marks.`);
   }
 
   async function attemptAction(action: "reset" | "end", userId: string, name: string) {
@@ -506,6 +529,7 @@ export default function TestAnalyticsPage() {
                               q={q}
                               onStudents={(kind) => setStudentsFor({ question: q, kind })}
                               onSolution={() => setSolutionFor(q)}
+                              onGrace={() => toggleGrace(q)}
                             />
                           ))
                         )}
@@ -1692,10 +1716,12 @@ function QuestionAnalyticsCard({
   q,
   onStudents,
   onSolution,
+  onGrace,
 }: {
   q: PerQuestion;
   onStudents: (kind: "correct" | "wrong") => void;
   onSolution: () => void;
+  onGrace: () => void;
 }) {
   const total = q.correct + q.incorrect + q.partial + q.ungraded + q.notAttempted || 1;
   const seg = (n: number, c: string) => (n > 0 ? <div className={c} style={{ width: `${(n / total) * 100}%` }} /> : null);
@@ -1759,9 +1785,18 @@ function QuestionAnalyticsCard({
           <span>
             {q.correctPercent}% correct · avg {fmtTime(q.avgTimeSec)}
           </span>
-          <button onClick={onSolution} className="text-blue-600 hover:underline">
-            Solution
-          </button>
+          <span className="flex items-center gap-3">
+            <button
+              onClick={onGrace}
+              className={q.grace ? "rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-200" : "text-amber-700 hover:underline"}
+              title="Give full marks to everyone who attempted this question"
+            >
+              {q.grace ? "✓ Grace given · undo" : "Give grace marks"}
+            </button>
+            <button onClick={onSolution} className="text-blue-600 hover:underline">
+              Solution
+            </button>
+          </span>
         </div>
       </div>
     </div>

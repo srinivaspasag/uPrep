@@ -15,6 +15,8 @@ type ScheduledTest = {
   startsInMs: number | null;
   endsInMs: number | null;
   canStart: boolean;
+  missed?: boolean;
+  attempted?: boolean;
 };
 
 function fmtCountdown(ms: number): string {
@@ -77,9 +79,10 @@ export default function ScheduledTestsPage() {
         ) : items.filter((t) => t.testName.toLowerCase().includes(query.trim().toLowerCase())).length === 0 ? (
           <div className="py-16 text-center text-slate-400">No tests match &quot;{query}&quot;</div>
         ) : (
+          <>
           <div className="space-y-3">
             {items
-              .filter((t) => t.testName.toLowerCase().includes(query.trim().toLowerCase()))
+              .filter((t) => !t.missed && t.testName.toLowerCase().includes(query.trim().toLowerCase()))
               .map((t) => {
               const now = Date.now();
               const startsIn = t.startAt ? t.startAt - now : null;
@@ -139,6 +142,42 @@ export default function ScheduledTestsPage() {
               );
             })}
           </div>
+          {items.some((t) => t.missed) && (
+            <div className="mt-10">
+              <h2 className="text-lg font-semibold text-slate-800">Missed tests</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Tests whose time is over and that you didn&apos;t take. You can practise them here — practice
+                doesn&apos;t count towards your marks or rank.
+              </p>
+              <div className="mt-4 space-y-3">
+                {items
+                  .filter((t) => t.missed && t.testName.toLowerCase().includes(query.trim().toLowerCase()))
+                  .map((t) => (
+                    <div key={t.id} className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/40 p-4">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-800">{t.testName}</span>
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700">
+                            Missed
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          {t.startAt ? new Date(t.startAt).toLocaleString() : ""}
+                          {t.durationMin ? ` · ${t.durationMin} min` : ""}
+                        </div>
+                      </div>
+                      <TestLink
+                        href={`/practice/${t.testId}`}
+                        className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-blue-700"
+                      >
+                        Practice
+                      </TestLink>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
     </LmsShell>
