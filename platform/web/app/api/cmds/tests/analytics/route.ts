@@ -1,3 +1,4 @@
+import { newestFirst } from "@/lib/testDate";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
@@ -68,10 +69,9 @@ export async function GET(req: NextRequest) {
           attempts: g.attempts,
           students: Array.isArray(g.students) ? g.students.length : 0,
           lastAt: Number(g.lastAt) || 0,
-        }))
-        .sort((a: any, b: any) => b.lastAt - a.lastAt);
+        }));
 
-      return NextResponse.json({ tests: rows, orgId });
+      return NextResponse.json({ tests: newestFirst(rows, (r: any) => r.name, (r: any) => r.lastAt), orgId });
     }
 
     return NextResponse.json(await testAnalytics(db, orgId, testId, studentUserId));
