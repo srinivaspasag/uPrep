@@ -128,7 +128,7 @@ export default function CreateTestPage() {
   const [category, setCategory] = useState("");
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [password, setPassword] = useState("");
-  const [resultVisibility, setResultVisibility] = useState("VISIBLE");
+  const [resultVisibility, setResultVisibility] = useState("HIDDEN");
   const [enablePartialMarks, setEnablePartialMarks] = useState(false);
   const [enableSectionLocking, setEnableSectionLocking] = useState(false);
   const [autoResumeTest, setAutoResumeTest] = useState(false);
