@@ -1,3 +1,4 @@
+import { newestFirst } from "@/lib/testDate";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       schedules: (schedules as any[]).map(withStatus),
-      tests: (tests as any[]).map((t) => ({
+      tests: newestFirst(tests as any[], (t: any) => t.name || t.title || "", (t: any) => Number(t.timeCreated) || Number(t.lastUpdated) || 0).map((t: any) => ({
         id: String(t._id),
         name: t.name || t.title || "(untitled test)",
       })),

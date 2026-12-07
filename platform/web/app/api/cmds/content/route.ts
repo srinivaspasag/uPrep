@@ -1,3 +1,4 @@
+import { nameDate } from "@/lib/testDate";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
@@ -233,7 +234,9 @@ export async function GET(req: NextRequest) {
     if (typeFilter && typeFilter !== "All Resources")
       out = out.filter((r) => r.type === typeFilter);
 
-    out.sort((a, b) => b.addedAt - a.addedAt);
+    // newest first; a test is placed by the date in its name (07.12.26), the rest by when they were added
+    const key = (r: ResourceRow) => (r.type === "TEST" ? nameDate(r.title) : null) ?? r.addedAt;
+    out.sort((a, b) => key(b) - key(a) || b.addedAt - a.addedAt);
 
     // Resolve current folder name for breadcrumbs.
     // parentId comes from the link-aware tree, so a provider chapter inside
