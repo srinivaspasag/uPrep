@@ -376,7 +376,7 @@ export async function POST(req: NextRequest) {
       showAIR: false,
       subjectiveTest: false,
       isNTAPattern: false,
-      resultVisibility: (body.resultVisibility || "VISIBLE").toUpperCase(),
+      resultVisibility: (body.resultVisibility || "HIDDEN").toUpperCase(),
       upVotes: 0,
       views: 0,
       followers: 0,
