@@ -5,7 +5,7 @@ import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent, isAdminProfile } from "@/lib/roles";
 import { normalizeCategoryCode } from "@/lib/testCategories";
-import { cleanParts, PREP, withProgress } from "@/lib/questionPrep";
+import { cleanDate, cleanParts, cleanTime, PREP, withProgress } from "@/lib/questionPrep";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   return NextResponse.json({
     me: session!.id,
     isAdmin: isAdminProfile(session?.profile),
-    plan: { ...plan, parts: plan.parts.map((p) => ({ ...p, questions: p.questionIds.map((id) => ({ id, ...(info.get(id) || { text: "", type: "", hasKey: false }) })) })) },
+    plan: { ...plan, parts: plan.parts.map((p) => ({ ...p, questions: p.questionIds.map((id) => ({ id, topic: p.topicOf?.[id] || "", ...(info.get(id) || { text: "", type: "", hasKey: false }) })) })) },
   });
 }
 
@@ -68,8 +68,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     set.name = String(b.name).trim();
   }
   if (b.category !== undefined) set.category = normalizeCategoryCode(b.category || "") || null;
-  if (b.dueDate !== undefined) set.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate || "") ? b.dueDate : null;
-  if (b.testId !== undefined) set.testId = ObjectId.isValid(b.testId) ? b.testId : null;
+  if (b.dueDate !== undefined) set.dueDate = cleanDate(b.dueDate);
+  if (b.testDate !== undefined) set.testDate = cleanDate(b.testDate);
+  if (b.testTime !== undefined) set.testTime = cleanTime(b.testTime);
+  if (b.testId !== undefined) {
+    // A test can only come out of a plan once every subject is complete AND approved.
+    if (ObjectId.isValid(b.testId)) {
+      const [shaped] = await withProgress(got.db, [got.plan]);
+      const notOk = shaped.parts.filter((x) => !x.complete || x.status !== "approved").map((x) => x.subject);
+      if (notOk.length) return NextResponse.json({ error: `Every subject must be approved first. Not approved: ${notOk.join(", ")}.` }, { status: 400 });
+    }
+    set.testId = ObjectId.isValid(b.testId) ? b.testId : null;
+  }
   if (b.parts !== undefined) {
     const parts = await cleanParts(got.db, got.orgId, b.parts, got.plan.parts);
     if (typeof parts === "string") return NextResponse.json({ error: parts }, { status: 400 });

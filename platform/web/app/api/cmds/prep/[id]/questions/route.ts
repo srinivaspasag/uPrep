@@ -31,11 +31,36 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const docs: any[] = await db.collection(c).find({ _id: { $in: oids }, "contentSrc.id": orgId, recordState: "ACTIVE" }).project({ _id: 1 }).toArray();
       docs.forEach((d) => ok.add(String(d._id)));
     }
-    await addToPart(db, params.id, part.id, add.filter((id) => ok.has(id)));
+    await addToPart(db, params.id, part.id, add.filter((id) => ok.has(id)), b.topic ? String(b.topic) : undefined);
   }
   if (remove.size) {
     const fresh: any = await db.collection(PREP).findOne({ _id: plan._id });
-    const parts = fresh.parts.map((p: any) => (p.id === part.id ? { ...p, questionIds: p.questionIds.filter((id: string) => !remove.has(id)) } : p));
+    const parts = fresh.parts.map((p: any) => {
+      if (p.id !== part.id) return p;
+      const rv = { ...(p.topicReviewed || {}) };
+      for (const id of Array.from(remove)) if (p.topicOf?.[id]) rv[p.topicOf[id]] = false;
+      const topicOf = { ...(p.topicOf || {}) };
+      for (const id of Array.from(remove)) delete topicOf[id];
+      return { ...p, questionIds: p.questionIds.filter((id: string) => !remove.has(id)), topicOf, topicReviewed: rv, status: "draft" };
+    });
+    await db.collection(PREP).updateOne({ _id: plan._id }, { $set: { parts, lastUpdated: Date.now() } });
+  }
+  // { tag: { questionId: topicName | "" } } — put questions under a topic
+  if (b.tag && typeof b.tag === "object") {
+    const fresh: any = await db.collection(PREP).findOne({ _id: plan._id });
+    const parts = fresh.parts.map((p: any) => {
+      if (p.id !== part.id) return p;
+      const topicOf = { ...(p.topicOf || {}) };
+      const rv = { ...(p.topicReviewed || {}) };
+      for (const [qid, tn] of Object.entries(b.tag as Record<string, string>)) {
+        if (!p.questionIds.includes(qid)) continue;
+        if (topicOf[qid]) rv[topicOf[qid]] = false;
+        if (tn) rv[String(tn)] = false;
+        if (tn && (p.topics || []).some((t: any) => t.name === tn)) topicOf[qid] = String(tn);
+        else delete topicOf[qid];
+      }
+      return { ...p, topicOf, topicReviewed: rv, status: "draft" };
+    });
     await db.collection(PREP).updateOne({ _id: plan._id }, { $set: { parts, lastUpdated: Date.now() } });
   }
   return NextResponse.json({ ok: true });

@@ -7,13 +7,33 @@ import { isAdminProfile } from "@/lib/roles";
 // the plan into a test (one section per part, questions in the order added).
 // Collection: questionprep { orgId, name, category, dueDate, parts[], testId }
 
-export type PrepPart = { id: string; subject: string; facultyId: string; facultyName: string; target: number; questionIds: string[] };
+// Review: a part starts as "draft"; the faculty sends it for review once all
+// questions are in ("submitted"); the admin approves it or sends it back with
+// a note ("changes"). Changing the questions afterwards puts it back to draft.
+export type PartStatus = "draft" | "submitted" | "approved" | "changes";
+export type PrepPart = {
+  id: string;
+  subject: string;
+  facultyId: string;
+  facultyName: string;
+  target: number;
+  questionIds: string[];
+  topics?: { name: string; target: number }[]; // optional topic-wise split of the target
+  topicOf?: Record<string, string>; // questionId -> topic name
+  topicReviewed?: Record<string, boolean>; // topic name -> the subject faculty has reviewed its questions
+  status?: PartStatus;
+  reviewNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: number;
+};
 export type PrepPlan = {
   _id: ObjectId;
   orgId: string;
   name: string;
   category?: string | null;
-  dueDate?: string | null; // YYYY-MM-DD
+  dueDate?: string | null; // YYYY-MM-DD — questions needed by
+  testDate?: string | null; // YYYY-MM-DD — the day the test is held
+  testTime?: string | null; // HH:MM (IST)
   parts: PrepPart[];
   testId?: string | null;
   createdBy?: string;
@@ -23,6 +43,9 @@ export type PrepPlan = {
 };
 
 export const PREP = "questionprep";
+
+export const cleanDate = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
+export const cleanTime = (v: unknown) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || "")) ? String(v) : null);
 
 // Parses "planId.partId" (what Add Question / Import send).
 export function parsePrepRef(ref: unknown): { planId: string; partId: string } | null {
@@ -36,11 +59,19 @@ export function canWorkOnPart(session: { id: string; profile: string } | null, p
 }
 
 // Adds question ids to one part (no duplicates, kept in the order added).
-export async function addToPart(db: any, planId: string, partId: string, ids: string[]) {
+export async function addToPart(db: any, planId: string, partId: string, ids: string[], topic?: string) {
   const plan: PrepPlan | null = await db.collection(PREP).findOne({ _id: new ObjectId(planId), recordState: "ACTIVE" });
   if (!plan) return;
   const parts = plan.parts.map((p) =>
-    p.id === partId ? { ...p, questionIds: [...p.questionIds, ...ids.filter((id) => !p.questionIds.includes(id))] } : p
+    p.id === partId
+      ? {
+          ...p,
+          questionIds: [...p.questionIds, ...ids.filter((id) => !p.questionIds.includes(id))],
+          topicOf: topic && (p.topics || []).some((t) => t.name === topic) ? { ...(p.topicOf || {}), ...Object.fromEntries(ids.filter((id) => !p.questionIds.includes(id)).map((id) => [id, topic])) } : p.topicOf,
+          topicReviewed: topic ? { ...(p.topicReviewed || {}), [topic]: false } : p.topicReviewed, // new questions need reviewing
+          status: "draft" as const,
+        }
+      : p
   );
   await db.collection(PREP).updateOne({ _id: plan._id }, { $set: { parts, lastUpdated: Date.now() } });
 }
@@ -61,7 +92,22 @@ export async function withProgress(db: any, plans: PrepPlan[]) {
     const parts = p.parts.map((x) => {
       const questionIds = x.questionIds.filter((id) => live.has(id));
       const done = questionIds.length;
-      return { ...x, questionIds, done, pending: Math.max(0, x.target - done), complete: done >= x.target };
+      const topicOf: Record<string, string> = {};
+      for (const id of questionIds) if (x.topicOf?.[id]) topicOf[id] = x.topicOf[id];
+      const topics = (x.topics || []).map((t) => ({ ...t, done: questionIds.filter((id) => topicOf[id] === t.name).length, reviewed: !!x.topicReviewed?.[t.name] }));
+      const topicShort = topics.reduce((s, t) => s + Math.max(0, t.target - t.done), 0);
+      return {
+        ...x,
+        questionIds,
+        topics,
+        topicOf,
+        done,
+        pending: Math.max(Math.max(0, x.target - done), topicShort),
+        complete: done >= x.target && topicShort === 0,
+        allReviewed: topics.every((t) => t.reviewed),
+        status: (x.status || "draft") as PartStatus,
+        reviewNote: x.reviewNote || "",
+      };
     });
     const target = parts.reduce((s, x) => s + x.target, 0);
     const done = parts.reduce((s, x) => s + Math.min(x.done, x.target), 0);
@@ -70,13 +116,16 @@ export async function withProgress(db: any, plans: PrepPlan[]) {
       name: p.name,
       category: p.category || "",
       dueDate: p.dueDate || "",
+      testDate: p.testDate || "",
+      testTime: p.testTime || "",
       testId: p.testId || "",
       timeCreated: p.timeCreated,
       parts,
       target,
       done,
       pending: Math.max(0, target - done),
-      ready: parts.length > 0 && parts.every((x) => x.complete),
+      approved: parts.every((x) => x.status === "approved"),
+      ready: parts.length > 0 && parts.every((x) => x.complete && x.status === "approved"),
     };
   });
 }
@@ -99,16 +148,29 @@ export async function cleanParts(db: any, orgId: string, input: any[], old: Prep
     const target = Math.round(Number(p?.target));
     const f = byId.get(String(p?.facultyId || ""));
     if (!subject) return "Every row needs a subject.";
-    if (!(target >= 1 && target <= 500)) return `${subject}: number of questions must be 1–500.`;
+    if (!(target >= 1 && target <= 500) && !(Array.isArray(p?.topics) && p.topics.length)) return `${subject}: number of questions must be 1–500.`;
     if (!f) return `${subject}: choose a faculty member.`;
+    // optional topics: [{name, target}] — the subject's target becomes their total
+    const topics: { name: string; target: number }[] = [];
+    for (const t of Array.isArray(p?.topics) ? p.topics : []) {
+      const name = String(t?.name || "").trim().slice(0, 60);
+      const tt = Math.round(Number(t?.target));
+      if (!name) continue;
+      if (!(tt >= 1 && tt <= 500)) return `${subject} → ${name}: topic question count must be 1–500.`;
+      if (topics.some((x) => x.name.toLowerCase() === name.toLowerCase())) return `${subject}: topic "${name}" is listed twice.`;
+      topics.push({ name, target: tt });
+    }
     const prev = old.find((o) => o.id === p?.id);
     out.push({
       id: prev?.id || new ObjectId().toHexString().slice(-8),
       subject,
       facultyId: String(f._id),
       facultyName: `${f.firstName || ""} ${f.lastName || ""}`.trim() || f.memberId || "Faculty",
-      target,
+      target: topics.length ? topics.reduce((s, t) => s + t.target, 0) : target,
       questionIds: prev?.questionIds || [],
+      topics,
+      topicOf: Object.fromEntries(Object.entries(prev?.topicOf || {}).filter(([, tn]) => topics.some((t) => t.name === tn))),
+      topicReviewed: Object.fromEntries(Object.entries(prev?.topicReviewed || {}).filter(([tn]) => topics.some((t) => t.name === tn && prev?.topics?.some((o) => o.name === tn && o.target === t.target)))),
     });
   }
   return out;

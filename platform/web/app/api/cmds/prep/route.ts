@@ -4,7 +4,7 @@ import { resolveOrgId } from "@/lib/org-scope";
 import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent, isAdminProfile } from "@/lib/roles";
 import { normalizeCategoryCode } from "@/lib/testCategories";
-import { cleanParts, PREP, withProgress } from "@/lib/questionPrep";
+import { cleanDate, cleanParts, cleanTime, PREP, withProgress } from "@/lib/questionPrep";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const orgId = await resolveOrgId(req, req.nextUrl.searchParams.get("orgId"));
   try {
     const db = await getDb();
-    const plans: any[] = await db.collection(PREP).find({ orgId, recordState: "ACTIVE" }).sort({ dueDate: 1, timeCreated: 1 }).toArray();
+    const plans: any[] = await db.collection(PREP).find({ orgId, recordState: "ACTIVE" }).sort({ testDate: 1, dueDate: 1, timeCreated: 1 }).toArray();
     const staff: any[] = await db
       .collection("orgmembers")
       .find({ orgId, profile: { $in: ["MANAGER", "TEACHER", "EDITOR"] }, recordState: { $ne: "DELETED" } })
@@ -54,7 +54,9 @@ export async function POST(req: NextRequest) {
       orgId,
       name,
       category: normalizeCategoryCode(b.category || "") || null,
-      dueDate: /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate || "") ? b.dueDate : null,
+      dueDate: cleanDate(b.dueDate),
+      testDate: cleanDate(b.testDate),
+      testTime: cleanTime(b.testTime),
       parts,
       testId: null,
       createdBy: session!.id,

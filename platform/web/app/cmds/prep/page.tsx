@@ -7,8 +7,8 @@ import PrepPlanForm, { type PlanInput, type Staff } from "@/components/PrepPlanF
 
 // Question Preparation: every planned test, each faculty's part — target,
 // done, pending — so the admin sees who still owes questions before a test.
-type Part = { id: string; subject: string; facultyId: string; facultyName: string; target: number; done: number; pending: number; complete: boolean };
-type Plan = { id: string; name: string; category: string; dueDate: string; testId: string; parts: Part[]; target: number; done: number; pending: number; ready: boolean };
+type Part = { id: string; subject: string; facultyId: string; facultyName: string; target: number; done: number; pending: number; complete: boolean; status: "draft" | "submitted" | "approved" | "changes" };
+type Plan = { id: string; name: string; category: string; dueDate: string; testDate: string; testTime: string; testId: string; parts: Part[]; target: number; done: number; pending: number; ready: boolean };
 
 const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 const fmtDate = (d: string) => (d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—");
@@ -19,6 +19,7 @@ export default function QuestionPrepPage() {
   const [creating, setCreating] = useState(false);
   const [mine, setMine] = useState<boolean | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const [view, setView] = useState<"list" | "month">("month");
 
   const load = useCallback(() => {
     fetch("/api/cmds/prep")
@@ -71,6 +72,16 @@ export default function QuestionPrepPage() {
           </div>
           <div className="flex items-center gap-2">
             {data && (
+              <div className="flex rounded-lg bg-slate-100 p-0.5 text-sm" data-testid="view-toggle">
+                <button onClick={() => setView("month")} className={`rounded-md px-3 py-1 ${view === "month" ? "bg-white shadow" : "text-slate-500"}`}>
+                  📅 Month
+                </button>
+                <button onClick={() => setView("list")} className={`rounded-md px-3 py-1 ${view === "list" ? "bg-white shadow" : "text-slate-500"}`}>
+                  List
+                </button>
+              </div>
+            )}
+            {data && (
               <div className="flex rounded-lg bg-slate-100 p-0.5 text-sm">
                 <button onClick={() => setMine(true)} className={`rounded-md px-3 py-1 ${mine ? "bg-white shadow" : "text-slate-500"}`}>
                   My work
@@ -96,7 +107,9 @@ export default function QuestionPrepPage() {
         )}
         {!data && !err && <p className="mt-8 text-slate-400">Loading…</p>}
 
-        {data && byFaculty.length > 0 && (
+        {data && view === "month" && <MonthCalendar plans={data.plans.filter((p) => showDone || !p.testId)} />}
+
+        {data && view === "list" && byFaculty.length > 0 && (
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="faculty-cards">
             {byFaculty.map((f) => (
               <div key={f.name} className="rounded-xl bg-white p-4 ring-1 ring-black/5">
@@ -112,12 +125,13 @@ export default function QuestionPrepPage() {
           </div>
         )}
 
-        {data && (
+        {data && view === "list" && (
           <div className="mt-5 overflow-x-auto rounded-xl bg-white ring-1 ring-black/5">
             <table className="w-full text-sm" data-testid="prep-table">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-2 font-medium">Test</th>
+                  <th className="px-4 py-2 font-medium">Test on</th>
                   <th className="px-4 py-2 font-medium">Needed by</th>
                   <th className="px-4 py-2 font-medium">Faculty</th>
                   <th className="px-4 py-2 font-medium">Subject</th>
@@ -130,7 +144,7 @@ export default function QuestionPrepPage() {
               <tbody>
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                       {mine ? "Nothing assigned to you right now." : data.isAdmin ? "No tests planned yet — click “+ Plan a test”." : "No tests planned yet."}
                     </td>
                   </tr>
@@ -160,6 +174,7 @@ export default function QuestionPrepPage() {
                           </>
                         )}
                       </td>
+                      <td className="px-4 py-2 align-top text-slate-600">{first ? (plan.testDate ? `${fmtDate(plan.testDate)}${plan.testTime ? " " + plan.testTime : ""}` : <span className="text-slate-300">not set</span>) : ""}</td>
                       <td className={`px-4 py-2 align-top ${late ? "font-medium text-red-600" : "text-slate-600"}`}>{first || late ? fmtDate(plan.dueDate) : ""}</td>
                       <td className="px-4 py-2">{part.facultyName}{part.facultyId === data.me ? " (you)" : ""}</td>
                       <td className="px-4 py-2">{part.subject}</td>
@@ -167,8 +182,14 @@ export default function QuestionPrepPage() {
                       <td className="px-4 py-2 text-right">{part.done}</td>
                       <td className={`px-4 py-2 text-right ${part.pending ? "font-medium text-amber-700" : "text-slate-400"}`}>{part.pending}</td>
                       <td className="px-4 py-2">
-                        {part.complete ? (
-                          <span className="text-green-700">✅ Done</span>
+                        {part.status === "approved" ? (
+                          <span className="text-green-700">✅ Approved</span>
+                        ) : part.status === "submitted" ? (
+                          <span className="text-blue-700">🔎 In review</span>
+                        ) : part.status === "changes" ? (
+                          <span className="text-red-600">↩ Sent back</span>
+                        ) : part.complete ? (
+                          <span className="text-green-700">Done · not sent for review</span>
                         ) : late ? (
                           <span className="text-red-600">⚠ Overdue</span>
                         ) : part.done ? (
@@ -197,5 +218,89 @@ export default function QuestionPrepPage() {
         )}
       </div>
     </CmdsShell>
+  );
+}
+
+// A month at a glance: every planned test on its test date, coloured by how
+// ready it is. Plans without a test date are listed under the grid.
+function MonthCalendar({ plans }: { plans: Plan[] }) {
+  const [cursor, setCursor] = useState(() => {
+    const t = today();
+    return { y: Number(t.slice(0, 4)), m: Number(t.slice(5, 7)) - 1 };
+  });
+  const first = new Date(Date.UTC(cursor.y, cursor.m, 1));
+  const days = new Date(Date.UTC(cursor.y, cursor.m + 1, 0)).getUTCDate();
+  const lead = (first.getUTCDay() + 6) % 7; // Monday first
+  const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(null);
+  const key = (d: number) => `${cursor.y}-${String(cursor.m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const byDay = new Map<string, Plan[]>();
+  for (const p of plans) if (p.testDate) byDay.set(p.testDate, [...(byDay.get(p.testDate) || []), p]);
+  const undated = plans.filter((p) => !p.testDate);
+  const t0 = today();
+  const state = (p: Plan) => {
+    const late = p.dueDate && p.dueDate < t0 && !p.parts.every((x) => x.complete);
+    if (p.testId) return { tone: "bg-slate-100 text-slate-600 ring-slate-200", label: "Test created" };
+    if (p.ready) return { tone: "bg-green-100 text-green-800 ring-green-200", label: "Ready" };
+    if (late) return { tone: "bg-red-100 text-red-800 ring-red-200", label: "Overdue" };
+    return { tone: "bg-amber-50 text-amber-800 ring-amber-200", label: "In progress" };
+  };
+  const monthName = first.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const step = (n: number) => setCursor((c) => ({ y: c.y + Math.floor((c.m + n) / 12), m: (c.m + n + 12) % 12 }));
+  const inMonth = plans.filter((p) => p.testDate && p.testDate.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, "0")}`));
+  return (
+    <div className="mt-5 rounded-xl bg-white p-4 ring-1 ring-black/5" data-testid="month-calendar">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <button onClick={() => step(-1)} className="rounded px-2 py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" aria-label="Previous month">‹</button>
+          <h2 className="w-44 text-center text-lg font-medium text-slate-700">{monthName}</h2>
+          <button onClick={() => step(1)} className="rounded px-2 py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" aria-label="Next month">›</button>
+        </div>
+        <p className="text-sm text-slate-500">
+          {inMonth.length} test(s) this month · {inMonth.filter((p) => p.ready || p.testId).length} ready · {inMonth.filter((p) => !p.ready && !p.testId).length} still need work
+        </p>
+      </div>
+      <div className="mt-3 grid grid-cols-7 gap-px overflow-hidden rounded-lg bg-slate-200 text-sm">
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+          <div key={d} className="bg-slate-50 px-2 py-1 text-xs font-medium uppercase text-slate-500">{d}</div>
+        ))}
+        {cells.map((d, i) => (
+          <div key={i} className={`min-h-[92px] bg-white p-1.5 ${d && key(d) === t0 ? "ring-2 ring-inset ring-blue-400" : ""}`}>
+            {d && <div className="text-xs text-slate-400">{d}</div>}
+            {d && (byDay.get(key(d)) || []).map((p) => {
+              const s = state(p);
+              const approved = p.parts.filter((x) => x.status === "approved").length;
+              return (
+                <Link key={p.id} href={`/cmds/prep/${p.id}`} title={`${p.name} — ${s.label}`} className={`mt-1 block rounded px-1.5 py-1 text-xs ring-1 ${s.tone}`} data-testid="cal-chip">
+                  <div className="font-medium leading-tight">{p.name}</div>
+                  <div className="leading-tight opacity-80">
+                    {p.testTime ? p.testTime + " · " : ""}
+                    {p.done}/{p.target} questions
+                  </div>
+                  <div className="leading-tight opacity-80">{approved}/{p.parts.length} approved</div>
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500">
+        <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded bg-amber-200" />In progress</span>
+        <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded bg-red-300" />Overdue questions</span>
+        <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded bg-green-300" />Ready (all approved)</span>
+        <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded bg-slate-300" />Test created</span>
+      </div>
+      {undated.length > 0 && (
+        <p className="mt-3 text-sm text-slate-500">
+          No test date yet:{" "}
+          {undated.map((p, i) => (
+            <span key={p.id}>
+              {i ? ", " : ""}
+              <Link href={`/cmds/prep/${p.id}`} className="text-blue-600 hover:underline">{p.name}</Link>
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
   );
 }
