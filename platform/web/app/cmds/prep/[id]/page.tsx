@@ -1,5 +1,6 @@
 "use client";
 
+import { randomAccessPassword } from "@/lib/accessPassword";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -265,6 +266,7 @@ function MakeTest({ plan, onClose, onDone }: { plan: Plan; onClose: () => void; 
   const [durationMin, setDuration] = useState(Math.max(30, Math.round(plan.target * 1.2)));
   const [positive, setPositive] = useState(4);
   const [negative, setNegative] = useState(1);
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const noKey = plan.parts.flatMap((p) => p.questions.filter((q) => !q.hasKey).map(() => p.subject));
@@ -288,6 +290,7 @@ function MakeTest({ plan, onClose, onDone }: { plan: Plan; onClose: () => void; 
           name: plan.name,
           category: plan.category || undefined,
           durationMin,
+          password: password.trim(),
           sections: parts.map((p) => ({ name: p.subject, positive, negative, questionIds: p.questions.map((q) => q.id) })),
         }),
       }).then((r) => r.json());
@@ -310,6 +313,15 @@ function MakeTest({ plan, onClose, onDone }: { plan: Plan; onClose: () => void; 
         {parts.map((p) => `${p.subject}: ${p.questions.length}`).join(" · ")} — one section per subject. The test stays hidden from students until you make it visible.
       </p>
       {noKey.length > 0 && <p className="mt-1 text-sm text-red-700">{noKey.length} question(s) have no answer key — add the keys first.</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+        <label className="flex items-center">
+          Access password <span className="ml-0.5 text-red-600">*</span>
+          <input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="required" data-testid="plan-password" className="ml-2 w-40 rounded border border-slate-300 px-2 py-1" />
+        </label>
+        <button type="button" onClick={() => setPassword(randomAccessPassword())} className="rounded border border-slate-300 px-2 py-1 text-slate-600 hover:bg-slate-50">
+          Generate
+        </button>
+      </div>
       <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-600">
         <label>
           Minutes <input type="number" min={1} className={input} value={durationMin} onChange={(e) => setDuration(Number(e.target.value))} />
@@ -323,7 +335,7 @@ function MakeTest({ plan, onClose, onDone }: { plan: Plan; onClose: () => void; 
       </div>
       {err && <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
       <div className="mt-3 flex gap-2">
-        <button disabled={busy || !parts.length || noKey.length > 0} onClick={go} className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+        <button disabled={busy || !parts.length || noKey.length > 0 || !password.trim()} onClick={go} className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
           {busy ? "Creating…" : `Create test with ${parts.reduce((s, p) => s + p.questions.length, 0)} questions`}
         </button>
         <button onClick={onClose} className="rounded px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">

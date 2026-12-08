@@ -1,5 +1,6 @@
 "use client";
 
+import { randomAccessPassword } from "@/lib/accessPassword";
 import { useEffect, useMemo, useState } from "react";
 import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
 import { inferCategory } from "@/lib/testCategories";
@@ -238,8 +239,24 @@ export default function CreateTestPage() {
   );
   const canGenerate = typesBlockers.length === 0 && chaptersBlockers.length === 0 && difficultyBlockers.length === 0;
 
+  // The Access password is mandatory: Next does nothing else until it is filled,
+  // and a popup says why.
+  const [pwPopup, setPwPopup] = useState(false);
+  function closePwPopup() {
+    setPwPopup(false);
+    setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>('[data-testid="access-password"]');
+      el?.scrollIntoView({ block: "center" });
+      el?.focus();
+    }, 50);
+  }
+
   function goSetupNext() {
     if (setupBlockers.length > 0) return;
+    if (!password.trim()) {
+      setPwPopup(true);
+      return;
+    }
     if (mode === "pdf") {
       // Faculty-verified question paper: Bulk Import cuts it into exact
       // pictures with every question ticked; staff untick the ones to leave
@@ -649,13 +666,22 @@ export default function CreateTestPage() {
               <label className="block text-sm font-medium text-slate-700">Rules & settings</label>
               <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-500">Access password (optional)</label>
-                  <input
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Leave blank for open access"
-                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-800"
-                  />
+                  <label className="block text-xs font-medium text-slate-500">
+                    Access password <span className="text-red-600">*</span>
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Required — students enter it to open the test"
+                      required
+                      data-testid="access-password"
+                      className={`w-full rounded-md border px-3 py-1.5 text-sm text-slate-800 ${password.trim() ? "border-slate-300" : "border-red-300"}`}
+                    />
+                    <button type="button" onClick={() => setPassword(randomAccessPassword())} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+                      Generate
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500">Result visibility</label>
@@ -742,6 +768,31 @@ export default function CreateTestPage() {
             </div>
 
             {setupBlockers.length > 0 && <p className="text-xs text-amber-600">{setupBlockers.join(" ")}</p>}
+
+            {pwPopup && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="alertdialog" aria-modal="true" data-testid="password-popup">
+                <div className="w-[420px] rounded-lg bg-white p-6 shadow-xl">
+                  <h3 className="text-lg font-semibold text-slate-800">Access password is required</h3>
+                  <p className="mt-2 text-sm text-slate-600">
+                    Please enter the Access password before you continue. Students need it to open the test. You can press <b>Generate</b> to make one.
+                  </p>
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button
+                      onClick={() => {
+                        setPassword(randomAccessPassword());
+                        setPwPopup(false);
+                      }}
+                      className="rounded-md border border-slate-300 px-4 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+                    >
+                      Generate one for me
+                    </button>
+                    <button onClick={closePwPopup} className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700" data-testid="password-popup-ok" autoFocus>
+                      OK
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-3">
               <button

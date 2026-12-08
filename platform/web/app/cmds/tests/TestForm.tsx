@@ -7,6 +7,7 @@ import { getSession, type UprepSession } from "@/lib/session";
 import BoardPicker from "@/components/BoardPicker";
 import MathText from "@/components/MathText";
 import ResitPanel from "./ResitPanel";
+import ClosePanel from "./ClosePanel";
 import TestCategoryPicker, { useTestCategories } from "@/components/TestCategoryPicker";
 import { inferCategory } from "@/lib/testCategories";
 
@@ -350,6 +351,8 @@ export default function TestForm({ testId }: { testId: string }) {
           </div>
 
           <ResitPanel testId={testId} />
+
+          <ClosePanel testId={testId} testName={name} />
 
           <div className="rounded-xl bg-white p-5 ring-1 ring-black/5">
             <label className="block text-sm font-medium text-slate-700">Rules & settings</label>

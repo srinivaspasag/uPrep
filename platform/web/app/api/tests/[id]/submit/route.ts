@@ -93,7 +93,7 @@ export async function POST(
         const offlineInTime = offline && deviceStartedAt !== null && w.endAt !== null && deviceStartedAt <= w.endAt;
         if (!underWay && !offlineInTime)
           return NextResponse.json(
-            { error: "This test has ended, so it can't be submitted now. You can practise it from your Tests page.", ended: true },
+            { error: "This test has ended, so it can't be submitted now. You can practise it from your Practice Test folder.", ended: true },
             { status: 403 }
           );
       }

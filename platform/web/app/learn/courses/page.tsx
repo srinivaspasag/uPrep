@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import TestLink from "@/components/TestLink";
 import LmsShell, { ZeroState } from "@/components/LmsShell";
 import { subjectAccent } from "@/lib/subjectColors";
+import Link from "next/link";
 
 type Course = {
   id: string;
@@ -65,6 +66,15 @@ export default function MyCoursesPage() {
   // only ever show content inside a subject. onlyLoose=1 = just those
   // section/student grants, never duplicates of subject content.
   const [shared, setShared] = useState<Item[]>([]);
+
+  // Tests the student missed — shown as a "Missed Tests" folder at the top.
+  const [missed, setMissed] = useState(0);
+  useEffect(() => {
+    fetch("/api/learn/missed")
+      .then((r) => r.json())
+      .then((d) => setMissed((d.items || []).length))
+      .catch(() => {});
+  }, []);
 
   const [code, setCode] = useState("");
   const [joining, setJoining] = useState(false);
@@ -234,6 +244,24 @@ export default function MyCoursesPage() {
           </button>
           {joinMsg && <span className="text-xs text-[#3E4A63]">{joinMsg}</span>}
         </div>
+      )}
+
+      {atRoot && !staff && missed > 0 && (
+        <Link
+          href="/learn/missed"
+          className="mt-5 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 hover:bg-amber-100"
+        >
+          <span className="flex items-center gap-3">
+            <span className="text-2xl">📁</span>
+            <span>
+              <span className="block font-semibold text-slate-800">Practice Test</span>
+              <span className="block text-xs text-slate-500">Tests you missed — practise them here (scores don&apos;t count)</span>
+            </span>
+          </span>
+          <span className="rounded-full bg-amber-500 px-2.5 py-1 text-xs font-bold text-white">
+            {missed} test{missed === 1 ? "" : "s"}
+          </span>
+        </Link>
       )}
 
       {/* Breadcrumbs */}

@@ -627,12 +627,17 @@ export default function TestPage({ params }: { params: { id: string } }) {
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">ENDED</span>
             <h1 className="mt-3 text-2xl font-semibold text-slate-800">{test.name}</h1>
             <p className="mt-4 text-slate-600">
-              This test&apos;s time is over, so it can&apos;t be taken now. You can practise it — practice doesn&apos;t count
-              towards your marks or rank.
+              This test&apos;s time is over, so it can&apos;t be taken for marks now. It is now a practice test — you can
+              practise it and see your own score. Practice scores don&apos;t count in the scoreboard, your average or any report.
             </p>
-            <Link href={`/practice/${params.id}`} className="mt-6 inline-block rounded-md bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700">
-              Practice this test
-            </Link>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href={`/practice/${params.id}`} className="inline-block rounded-md bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700" data-testid="open-practice">
+                Practice-{test.name}
+              </Link>
+              <Link href={`/softcopy/${params.id}`} className="inline-block rounded-md px-4 py-2 text-sm text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50" data-testid="open-softcopy">
+                Questions &amp; solutions
+              </Link>
+            </div>
           </div>
         )}
         {phase === "landing" && !ended && pinRequired && (

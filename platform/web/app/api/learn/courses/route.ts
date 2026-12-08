@@ -13,6 +13,7 @@ import {
 import { resolveCourseCatalog, catalogOwnerOrgs } from "@/lib/grants";
 import { resolveStudentEnrollment, resolveAllProgramGroups } from "@/lib/enrollment";
 import { loadPlacedContent, placedGrantFor, PLACED_PUBLISHED, type PlacedItem } from "@/lib/tagged-content";
+import { missedTestsFor } from "@/lib/missedTests";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -193,6 +194,8 @@ export async function GET(req: NextRequest) {
       // Own view of a shared chapter: only the institute's own items in it.
       const ownItemsOnly = ownView ? { "contentSrc.id": orgId } : {};
       const contentItems: any[] = [];
+      // Tests the student missed live in their "Missed Tests" folder, not here.
+      const missedIds = staff ? new Set<string>() : new Set((await missedTestsFor(db, orgId, session.id)).map((m) => m.testId));
       for (const coll of ["videos", "documents", "books", "tests"]) {
         const filed = await db
           .collection(coll)
@@ -210,6 +213,7 @@ export async function GET(req: NextRequest) {
           return naturalCompare(String(a.name || a.title || ""), String(b.name || b.title || ""));
         });
         for (const d of sorted) {
+          if (coll === "tests" && missedIds.has(String(d._id))) continue;
           contentItems.push({
             id: String(d._id),
             name: d.name || d.title || "(untitled)",
