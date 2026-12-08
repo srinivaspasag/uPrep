@@ -9,7 +9,9 @@ export type PlanInput = {
   name: string;
   category: string;
   dueDate: string;
-  parts: { id?: string; subject: string; facultyId: string; target: number | string }[];
+  testDate?: string;
+  testTime?: string;
+  parts: { id?: string; subject: string; facultyId: string; target: number | string; topicsText?: string }[];
 };
 export type Staff = { id: string; name: string; profile: string };
 
@@ -28,19 +30,32 @@ export default function PrepPlanForm({
 }) {
   const [categories] = useTestCategories();
   const [p, setP] = useState<PlanInput>(
-    initial || { name: "", category: "", dueDate: "", parts: [{ subject: "", facultyId: "", target: 15 }] }
+    initial || { name: "", category: "", dueDate: "", testDate: "", testTime: "", parts: [{ subject: "", facultyId: "", target: 15 }] }
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const setPart = (i: number, patch: Partial<PlanInput["parts"][number]>) =>
     setP((x) => ({ ...x, parts: x.parts.map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
-  const total = p.parts.reduce((s, r) => s + (Number(r.target) || 0), 0);
+  const topicSum = (t?: string) => String(t || "").split(/[,\n]/).reduce((s, x) => s + (Number((x.match(/(\d+)\s*$/) || [])[1]) || 0), 0);
+  const total = p.parts.reduce((s, r) => s + (topicSum(r.topicsText) || Number(r.target) || 0), 0);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
     setBusy(true);
-    const m = await onSubmit(p);
+    // "Fluids:5, Optics:10" -> topics; the subject's count becomes their total
+    const parts = p.parts.map((r) => {
+      const topics = String(r.topicsText || "")
+        .split(/[,\n]/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .map((x) => {
+          const m = x.match(/^(.*?)[\s]*[:=\-]\s*(\d+)$/) || x.match(/^(.*?)\s+(\d+)$/);
+          return m ? { name: m[1].trim(), target: Number(m[2]) } : { name: x, target: Number(r.target) || 5 };
+        });
+      return { ...r, topics };
+    });
+    const m = await onSubmit({ ...p, parts } as any);
     setBusy(false);
     if (m) setErr(m);
   }
@@ -48,7 +63,7 @@ export default function PrepPlanForm({
   const input = "rounded border border-slate-300 px-2 py-1.5 text-sm";
   return (
     <form onSubmit={save} className="rounded-xl bg-white p-5 ring-1 ring-black/5" data-testid="prep-form">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <label className="text-sm text-slate-600">
           Test name
           <input className={`${input} mt-1 w-full`} value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="e.g. WT-09 PHY & MATHS (05.12.26)" required />
@@ -68,6 +83,14 @@ export default function PrepPlanForm({
           Questions needed by
           <input type="date" className={`${input} mt-1 w-full`} value={p.dueDate} onChange={(e) => setP({ ...p, dueDate: e.target.value })} />
         </label>
+        <label className="text-sm text-slate-600">
+          Test date
+          <input type="date" className={`${input} mt-1 w-full`} value={p.testDate || ""} onChange={(e) => setP({ ...p, testDate: e.target.value })} />
+        </label>
+        <label className="text-sm text-slate-600">
+          Test time
+          <input type="time" className={`${input} mt-1 w-full`} value={p.testTime || ""} onChange={(e) => setP({ ...p, testTime: e.target.value })} />
+        </label>
       </div>
 
       <table className="mt-4 w-full text-sm">
@@ -76,6 +99,7 @@ export default function PrepPlanForm({
             <th className="py-1 font-medium">Subject</th>
             <th className="py-1 font-medium">Faculty</th>
             <th className="py-1 font-medium">Questions</th>
+            <th className="py-1 font-medium">Topics (optional)</th>
             <th />
           </tr>
         </thead>
@@ -97,7 +121,10 @@ export default function PrepPlanForm({
                 </select>
               </td>
               <td className="py-1 pr-2">
-                <input type="number" min={1} max={500} className={`${input} w-24`} value={r.target} onChange={(e) => setPart(i, { target: e.target.value })} aria-label={`Questions ${i + 1}`} />
+                <input type="number" min={1} max={500} className={`${input} w-24`} value={topicSum(r.topicsText) || r.target} disabled={!!topicSum(r.topicsText)} title={topicSum(r.topicsText) ? "Total of the topics" : ""} onChange={(e) => setPart(i, { target: e.target.value })} aria-label={`Questions ${i + 1}`} />
+              </td>
+              <td className="py-1 pr-2">
+                <input className={`${input} w-full`} value={r.topicsText || ""} onChange={(e) => setPart(i, { topicsText: e.target.value })} placeholder="Fluids:5, Optics:10" aria-label={`Topics ${i + 1}`} />
               </td>
               <td className="py-1 text-right">
                 {p.parts.length > 1 && (

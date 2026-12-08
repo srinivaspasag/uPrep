@@ -62,6 +62,10 @@ export default function ScheduleTestPage() {
   }
   useEffect(() => {
     load();
+    // Coming from a test plan: ?testId=…&start=YYYY-MM-DDTHH:MM
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("testId")) setTestId(sp.get("testId") || "");
+    if (sp.get("start")) setStartLocal(sp.get("start") || "");
   }, []);
 
   // Re-render every second so countdowns stay live.
