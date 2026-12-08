@@ -144,10 +144,10 @@ export default function ScheduledTestsPage() {
           </div>
           {items.some((t) => t.missed) && (
             <div className="mt-10">
-              <h2 className="text-lg font-semibold text-slate-800">Missed tests</h2>
+              <h2 className="text-lg font-semibold text-slate-800">Practice tests</h2>
               <p className="mt-1 text-sm text-slate-500">
-                Tests whose time is over and that you didn&apos;t take. You can practise them here — practice
-                doesn&apos;t count towards your marks or rank.
+                Tests you missed. The real test is over, so practise it here and see your own score — practice scores
+                don&apos;t count in the scoreboard, your average or any report.
               </p>
               <div className="mt-4 space-y-3">
                 {items
@@ -156,9 +156,9 @@ export default function ScheduledTestsPage() {
                     <div key={t.id} className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/40 p-4">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-800">{t.testName}</span>
+                          <span className="font-semibold text-slate-800">Practice-{t.testName}</span>
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700">
-                            Missed
+                            Practice
                           </span>
                         </div>
                         <div className="mt-1 text-xs text-slate-400">
@@ -166,12 +166,14 @@ export default function ScheduledTestsPage() {
                           {t.durationMin ? ` · ${t.durationMin} min` : ""}
                         </div>
                       </div>
-                      <TestLink
-                        href={`/practice/${t.testId}`}
-                        className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-blue-700"
-                      >
-                        Practice
-                      </TestLink>
+                      <div className="flex shrink-0 gap-2">
+                        <TestLink href={`/practice/${t.testId}`} className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-blue-700">
+                          Practice
+                        </TestLink>
+                        <TestLink href={`/softcopy/${t.testId}`} className="rounded-md px-3 py-1.5 text-sm text-slate-600 ring-1 ring-slate-300 hover:bg-white">
+                          Questions &amp; solutions
+                        </TestLink>
+                      </div>
                     </div>
                   ))}
               </div>

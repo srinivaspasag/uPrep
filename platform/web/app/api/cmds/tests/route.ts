@@ -223,6 +223,8 @@ export async function POST(req: NextRequest) {
   if (!name) return NextResponse.json({ error: "Test name is required" }, { status: 400 });
   if (questionIds.length === 0)
     return NextResponse.json({ error: "Select at least one question" }, { status: 400 });
+  if (!(body.password || "").trim())
+    return NextResponse.json({ error: "Access password is required. Enter one (or press Generate) — students need it to open the test." }, { status: 400 });
 
   try {
     const db = await getDb();

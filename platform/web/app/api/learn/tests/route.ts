@@ -4,6 +4,7 @@ import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
 import { isStaff } from "@/lib/roles";
 import { resolveStudentEnrollment } from "@/lib/enrollment";
+import { missedTestsFor } from "@/lib/missedTests";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -50,6 +51,7 @@ export async function GET(req: NextRequest) {
 
     // Tests this student has already finished — an ended test they never took
     // is a "missed" test: it stays in the list for practice (no marks).
+    const missedSet = staff ? new Set<string>() : new Set((await missedTestsFor(db, session.orgId, session.id)).map((m) => m.testId));
     const finishedIds = new Set<string>();
     if (!staff) {
       const fin: any[] = await db
@@ -83,7 +85,7 @@ export async function GET(req: NextRequest) {
           startsInMs: startAt ? startAt - now : null,
           endsInMs: endAt ? endAt - now : null,
           canStart: status === "LIVE",
-          missed: !staff && status === "ENDED" && !finishedIds.has(String(s.testId)),
+          missed: status === "ENDED" && missedSet.has(String(s.testId)),
           attempted: finishedIds.has(String(s.testId)),
         };
       })

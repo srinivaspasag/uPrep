@@ -7,7 +7,7 @@ import MathText from "@/components/MathText";
 import PaperScale from "@/components/PaperScale";
 import { downloadResultExcel, downloadResultPdf } from "@/lib/resultSheetExport";
 
-type TestRow = { testId: string; name: string; attempts: number; students: number; lastAt: number };
+type TestRow = { testId: string; name: string; attempts: number; students: number; lastAt: number; date?: number; subjects?: string[]; category?: string };
 type Subject = { name: string; questionCount: number; totalMarks: number; topics: string[] };
 type Overall = {
   attempts: number;
@@ -120,6 +120,11 @@ type InProgress = {
 
 export default function TestAnalyticsPage() {
   const [tests, setTests] = useState<TestRow[]>([]);
+  const [find, setFind] = useState("");
+  const [fSubject, setFSubject] = useState("");
+  const [fCategory, setFCategory] = useState("");
+  const [fFrom, setFFrom] = useState("");
+  const [fTo, setFTo] = useState("");
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -280,6 +285,29 @@ export default function TestAnalyticsPage() {
     loadMonitor(selected);
   }
 
+  // Search: the test NAME must START with what is typed — "w" finds only tests
+  // beginning with W (WT-19, WT-18…), "dt 65" finds DT-65…  (dashes, dots and
+  // spaces are ignored, so "dt65" and "DT-65" both work). Order stays newest first.
+  const norm = (s: string) => s.toLowerCase().replace(/[-_./()\[\],:]+/g, " ").replace(/\s+/g, " ").trim();
+  const words = norm(find).split(" ").filter(Boolean);
+  const dayStart = (d: string) => (d ? new Date(d + "T00:00:00").getTime() : 0);
+  const from = dayStart(fFrom), to = fTo ? dayStart(fTo) + 864e5 - 1 : 0;
+  const subjectOptions = Array.from(new Set(tests.flatMap((t) => t.subjects || []))).sort();
+  const categoryOptions = Array.from(new Set(tests.map((t) => t.category || "").filter(Boolean))).sort();
+  const filtering = words.length > 0 || !!fSubject || !!fCategory || !!fFrom || !!fTo;
+  const squash = (s: string) => norm(s).replace(/ /g, "");
+  const matched = tests.filter((t) => {
+    if (words.length && !squash(t.name).startsWith(squash(find))) return false;
+    if (fSubject && !(t.subjects || []).includes(fSubject)) return false;
+    if (fCategory && t.category !== fCategory) return false;
+    if (from && (t.date || 0) < from) return false;
+    if (to && (t.date || 0) > to) return false;
+    return true;
+  });
+  const shown = matched;
+  const clearAll = () => { setFind(""); setFSubject(""); setFCategory(""); setFFrom(""); setFTo(""); };
+  const fmt = (ms?: number) => (ms ? new Date(ms).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "");
+
   return (
     <CmdsShell>
       <div className="mx-auto max-w-[1100px] px-8 py-6">
@@ -296,15 +324,68 @@ export default function TestAnalyticsPage() {
               <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Tests with attempts
               </div>
+              <div className="border-b border-slate-200 p-2">
+                <div className="relative">
+                  <input
+                    value={find}
+                    onChange={(e) => setFind(e.target.value)}
+                    placeholder="Search tests… e.g. WT-19, DT 65, 07.12"
+                    aria-label="Search tests"
+                    data-testid="test-search"
+                    className="w-full rounded border border-slate-300 py-1.5 pl-3 pr-7 text-sm text-slate-700 outline-none focus:border-indigo-400"
+                  />
+                  {find && (
+                    <button onClick={() => setFind("")} aria-label="Clear search" className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600">
+                      ✕
+                    </button>
+                  )}
+                </div>
+                {!loading && tests.length > 0 && (
+                  <div className="mt-2 space-y-1.5" data-testid="test-filters">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select value={fSubject} onChange={(e) => setFSubject(e.target.value)} aria-label="Filter by subject" className="rounded border border-slate-300 px-1.5 py-1 text-xs text-slate-600">
+                        <option value="">All subjects</option>
+                        {subjectOptions.map((x) => (
+                          <option key={x} value={x}>{x}</option>
+                        ))}
+                      </select>
+                      <select value={fCategory} onChange={(e) => setFCategory(e.target.value)} aria-label="Filter by test type" className="rounded border border-slate-300 px-1.5 py-1 text-xs text-slate-600">
+                        <option value="">All types</option>
+                        {categoryOptions.map((x) => (
+                          <option key={x} value={x}>{x}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="text-[10px] uppercase text-slate-400">
+                        From
+                        <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs normal-case text-slate-600" />
+                      </label>
+                      <label className="text-[10px] uppercase text-slate-400">
+                        To
+                        <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs normal-case text-slate-600" />
+                      </label>
+                    </div>
+                  </div>
+                )}
+                {filtering && !loading && (
+                  <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400" data-testid="search-count">
+                    <span>{shown.length} of {tests.length} test{tests.length === 1 ? "" : "s"}</span>
+                    <button onClick={clearAll} className="text-indigo-600 hover:underline">Clear filters</button>
+                  </div>
+                )}
+              </div>
               {loading ? (
                 <div className="px-4 py-8 text-center text-sm text-slate-400">Loading…</div>
+              ) : shown.length === 0 && tests.length > 0 ? (
+                <div className="px-4 py-8 text-center text-sm text-slate-400">No test matches these filters.</div>
               ) : tests.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-slate-400">
                   No attempts recorded yet.
                 </div>
               ) : (
                 <ul className="max-h-[70vh] overflow-auto">
-                  {tests.map((t) => (
+                  {shown.map((t) => (
                     <li key={t.testId}>
                       <button
                         onClick={() => open(t.testId)}
@@ -314,9 +395,18 @@ export default function TestAnalyticsPage() {
                       >
                         <div className="text-sm font-medium text-slate-700">{t.name}</div>
                         <div className="mt-0.5 text-xs text-slate-400">
+                          {t.date ? `${fmt(t.date)} · ` : ""}
                           {t.attempts} attempt{t.attempts === 1 ? "" : "s"} · {t.students} student
                           {t.students === 1 ? "" : "s"}
                         </div>
+                        {(t.subjects?.length || t.category) ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {t.category && <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium text-slate-500">{t.category}</span>}
+                            {(t.subjects || []).map((x) => (
+                              <span key={x} className="rounded bg-indigo-50 px-1.5 text-[10px] text-indigo-600">{x}</span>
+                            ))}
+                          </div>
+                        ) : null}
                       </button>
                     </li>
                   ))}

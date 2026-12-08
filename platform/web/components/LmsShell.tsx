@@ -39,6 +39,9 @@ export type LmsNavKey =
 const NAV: { key: LmsNavKey; label: string; href: string; icon: string; active: string; dot: string }[] = [
   { key: "courses", label: "Digital Library", href: "/learn/courses", icon: "📚", active: "bg-blue-50 text-blue-800", dot: "bg-gradient-to-b from-blue-500 to-violet-500" },
   { key: "programs", label: "Programs", href: "/learn/programs", icon: "🎯", active: "bg-emerald-50 text-emerald-800", dot: "bg-gradient-to-b from-emerald-500 to-teal-500" },
+  // Not in the older app's menu, but needed: it is where a student finds the tests
+  // scheduled for them and the Missed tests (practice) list.
+  { key: "scheduled", label: "Tests", href: "/learn/tests", icon: "📝", active: "bg-amber-50 text-amber-800", dot: "bg-gradient-to-b from-amber-500 to-orange-500" },
   { key: "doubts", label: "Ask Aira", href: "/learn/doubts", icon: "✨", active: "bg-rose-50 text-rose-800", dot: "bg-gradient-to-b from-rose-500 to-red-500" },
   { key: "analytics", label: "Analytics", href: "/learn/analytics", icon: "📊", active: "bg-violet-50 text-violet-800", dot: "bg-gradient-to-b from-violet-500 to-purple-500" },
   { key: "activity", label: "Recent Activity", href: "/learn/activity", icon: "🕒", active: "bg-amber-50 text-amber-800", dot: "bg-gradient-to-b from-amber-500 to-orange-500" },
@@ -61,6 +64,8 @@ export default function LmsShell({
   const [session, setSession] = useState<UprepSession | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [hasUnread, setHasUnread] = useState(false);
+  // How many scheduled tests the student missed (shown as a badge on "Tests").
+  const [missedCount, setMissedCount] = useState(0);
   // Same per-org branding as CmdsShell — was hardcoded to Scholar Spectra
   // for every student regardless of which institute they actually belong to.
   const [orgBrand, setOrgBrand] = useState<{ name: string; logoUrl: string } | null>(null);
@@ -82,6 +87,25 @@ export default function LmsShell({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (isStaff(session?.profile) || !session) return;
+    // One lookup a minute at most, however many pages the student opens.
+    try {
+      const c = JSON.parse(sessionStorage.getItem("uprep_missed_count") || "null");
+      if (c && Date.now() - c.at < 60000) return setMissedCount(c.n);
+    } catch {
+      /* ignore a bad cache */
+    }
+    fetch("/api/learn/tests")
+      .then((r) => r.json())
+      .then((d) => {
+        const n = (d.items || []).filter((i: { missed?: boolean }) => i.missed).length;
+        setMissedCount(n);
+        sessionStorage.setItem("uprep_missed_count", JSON.stringify({ n, at: Date.now() }));
+      })
+      .catch(() => {});
+  }, [session]);
 
   useEffect(() => {
     let active = true;
@@ -255,6 +279,11 @@ export default function LmsShell({
                   />
                   <span className="text-base leading-none">{item.icon}</span>
                   {item.label}
+                  {item.key === "scheduled" && missedCount > 0 && (
+                    <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white" title="Practice tests — tests you missed">
+                      {missedCount} to practise
+                    </span>
+                  )}
                 </Link>
               );
             })}

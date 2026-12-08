@@ -1,5 +1,6 @@
 "use client";
 
+import { randomAccessPassword } from "@/lib/accessPassword";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -77,6 +78,7 @@ export default function QuestionBankPage() {
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [testName, setTestName] = useState("");
   const [testDuration, setTestDuration] = useState(30);
+  const [testPassword, setTestPassword] = useState("");
   const [testPositive, setTestPositive] = useState(4);
   const [testNegative, setTestNegative] = useState(1);
   const [creatingTest, setCreatingTest] = useState(false);
@@ -278,6 +280,7 @@ export default function QuestionBankPage() {
           name,
           userId: getSession()?.id,
           durationMin: testDuration,
+          password: testPassword.trim(),
           positive: testPositive,
           negative: testNegative,
           questionIds: selectedPublished,
@@ -766,6 +769,20 @@ export default function QuestionBankPage() {
                   className="mt-1 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-800 outline-none focus:border-blue-500"
                 />
               </label>
+              <label className="flex flex-col text-xs text-slate-500">
+                Access password <span className="text-red-600">*</span>
+                <span className="mt-1 flex gap-2">
+                  <input
+                    value={testPassword}
+                    onChange={(e) => setTestPassword(e.target.value)}
+                    placeholder="Required — students enter it to open the test"
+                    className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-800 outline-none focus:border-blue-500"
+                  />
+                  <button type="button" onClick={() => setTestPassword(randomAccessPassword())} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+                    Generate
+                  </button>
+                </span>
+              </label>
               <div className="grid grid-cols-3 gap-2">
                 <label className="flex flex-col text-xs text-slate-500">
                   Duration (min)
@@ -814,7 +831,7 @@ export default function QuestionBankPage() {
               </button>
               <button
                 onClick={createTestFromSelected}
-                disabled={creatingTest || !testName.trim()}
+                disabled={creatingTest || !testName.trim() || !testPassword.trim()}
                 className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 {creatingTest ? "Creating…" : "Create Test"}
