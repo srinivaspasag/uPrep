@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
+import { findExistingStudent } from "@/lib/peopleMatch";
 import { getDb } from "@/lib/mongo";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { hashPassword, generatePassword } from "@/lib/password";
 import { normalizeStudentCategory } from "@/lib/studentCategory";
+import { normalizeStudentClass } from "@/lib/studentClass";
 import { sessionFromReq } from "@/lib/server-session";
 import { isSuperAdmin } from "@/lib/roles";
 import { resolveAdminProgramScope } from "@/lib/enrollment";
@@ -96,6 +98,7 @@ export async function GET(req: NextRequest) {
       profile: m.profile || "",
       contactNumber: m.contactNumber || "",
       category: m.category || "",
+      studentClass: m.studentClass || "",
       status: m.recordState === "ACTIVE" ? "Active" : "Inactive",
       // Bug found live: there was no UI anywhere to assign a student/teacher
       // to a Program/Center/Section — Add and Edit forms had name/email/role
@@ -179,6 +182,12 @@ type AddBody = {
   passwordIsMemberId?: boolean;
   programMemberships?: Mapping[];
   category?: string; // students: General / BC / OBC / SC / ST
+  studentClass?: string; // students: XI / XII / Dropper
+  // The admin confirmed: if this student already exists, move the existing
+  // account to the chosen program instead of creating a second one.
+  moveExisting?: boolean;
+  // The admin said: yes, a different student who happens to have the same name.
+  allowSame?: boolean;
 };
 
 // Add a member (STUDENT/TEACHER/etc). Writes to orgmembers AND makes the account
@@ -214,6 +223,49 @@ export async function POST(req: NextRequest) {
 
     const now = Date.now();
     const _id = new ObjectId();
+
+    // Same person already here? Match on Institute ID, then email, then phone
+    // (active or deactivated). Adding them again used to create a second account
+    // (rahul.sharma2) and leave the old one in the previous program.
+    if (profile === "STUDENT") {
+      {
+        // ID / email / phone first; then the same first + last name (unless the admin said "different student")
+        const hit = await findExistingStudent(db, orgId, b, !b.allowSame);
+        const found: any = hit?.doc || null;
+        const nameOnly = hit?.by === "name";
+        if (found) {
+          const nm = `${found.firstName || ""} ${found.lastName || ""}`.trim();
+          const wasInactive = found.recordState !== "ACTIVE";
+          if (!b.moveExisting)
+            return NextResponse.json(
+              {
+                duplicate: true,
+                nameOnly,
+                existing: { id: String(found._id), name: nm, memberId: found.memberId, inactive: wasInactive },
+                error: `${nameOnly ? "A student with the same name" : "This student"} already exists: ${nm || found.memberId} (${found.memberId})${wasInactive ? " — deactivated" : ""}. Move the existing student instead of creating a second one.`,
+              },
+              { status: 409 }
+            );
+          const mm = (Array.isArray(b.programMemberships) ? b.programMemberships : [])
+            .filter((m) => m && m.programId && m.centerId && m.sectionId)
+            .map((m) => ({ programId: m.programId, centerId: m.centerId, sectionId: m.sectionId, assignedAt: now }));
+          const set: Record<string, unknown> = { recordState: "ACTIVE", lastUpdated: now };
+          if (mm.length) set.programMemberships = mm; // replaces the old program
+          if ((b.email || "").trim() && !found.email) set.email = (b.email || "").trim().toLowerCase();
+          if ((b.contactNumber || "").trim() && !found.contactNumber) set.contactNumber = (b.contactNumber || "").trim();
+          await db.collection("orgmembers").updateOne({ _id: found._id }, { $set: set });
+          return NextResponse.json({
+            id: String(found._id),
+            memberId: found.memberId,
+            profile,
+            moved: true,
+            reactivated: wasInactive,
+            name: nm,
+            password: null,
+          });
+        }
+      }
+    }
 
     // memberId is the login username (unique per org). If the admin typed one,
     // honour it (and reject clashes); otherwise auto-generate a friendly, name-
@@ -253,6 +305,7 @@ export async function POST(req: NextRequest) {
       profile,
       contactNumber: (b.contactNumber || "").trim(),
       ...(normalizeStudentCategory(b.category) ? { category: normalizeStudentCategory(b.category) } : {}),
+      ...(normalizeStudentClass(b.studentClass) ? { studentClass: normalizeStudentClass(b.studentClass) } : {}),
       authType: "LOCAL",
       passwordHash: await hashPassword(plainPassword),
       recordState: "ACTIVE",
@@ -283,6 +336,7 @@ type EditBody = {
   contactNumber?: string;
   programMemberships?: Mapping[];
   category?: string;
+  studentClass?: string;
 };
 
 // Confirms the member is inside the caller's org (super admin may reach any org).
@@ -315,6 +369,7 @@ export async function PATCH(req: NextRequest) {
     };
     if (b.profile) set.profile = b.profile.toUpperCase();
     if (b.category !== undefined) set.category = normalizeStudentCategory(b.category) || null;
+    if (b.studentClass !== undefined) set.studentClass = normalizeStudentClass(b.studentClass) || null;
     // Full replace, not merge — matches how the rest of this app edits list
     // fields (e.g. module contentIds, section courseIds). The picker on the
     // client already shows every current mapping plus lets you add/remove,
