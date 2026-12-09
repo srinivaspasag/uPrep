@@ -44,7 +44,6 @@ type RowResult = {
   name?: string;
   memberId?: string;
   password?: string;
-  moved?: boolean;
   error?: string;
 };
 
@@ -124,11 +123,6 @@ export default function BulkUploadStudentsPage() {
   const [raw, setRaw] = useState("");
   const [rows, setRows] = useState<ParsedRow[] | null>(null);
   const [step, setStep] = useState<"input" | "review" | "done">("input");
-  // Rows that are students already in the institute (found by ID / email / phone / same name).
-  type Match = { by: "id" | "email" | "phone" | "name"; existing: { id: string; name: string; memberId: string; inactive: boolean } };
-  const [matches, setMatches] = useState<Record<number, Match>>({});
-  const [choice, setChoice] = useState<Record<number, "move" | "new">>({}); // for same-name matches: same person, or a different student
-
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState<RowResult[]>([]);
   const [parseError, setParseError] = useState("");
@@ -234,40 +228,6 @@ export default function BulkUploadStudentsPage() {
   function updateRow(key: number, patch: Partial<ParsedRow>) {
     setRows((prev) => (prev ? prev.map((r) => (r.key === key ? { ...r, ...patch } : r)) : prev));
   }
-  useEffect(() => {
-    if (step !== "review" || !rows) return;
-    const t = setTimeout(() => {
-      fetch("/api/cmds/tools/people/match", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: rows.map((r) => ({ key: r.key, memberId: r.memberId, firstName: r.firstName, lastName: r.lastName, email: r.email, contactNumber: r.contactNumber })) }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          const m: Record<number, Match> = {};
-          (d.matches || []).forEach((x: any) => (m[x.key] = x));
-          setMatches(m);
-          // A same-name match is "same person" unless the sheet itself has that name twice (then it is ambiguous).
-          setChoice((prev) => {
-            const next = { ...prev };
-            const nameCount = new Map<string, number>();
-            rows.forEach((r) => nameCount.set(`${r.firstName}|${r.lastName}`.toLowerCase().trim(), (nameCount.get(`${r.firstName}|${r.lastName}`.toLowerCase().trim()) || 0) + 1));
-            for (const k of Object.keys(m)) {
-              const key = Number(k);
-              if (next[key]) continue;
-              const row = rows.find((r) => r.key === key);
-              const twice = row ? (nameCount.get(`${row.firstName}|${row.lastName}`.toLowerCase().trim()) || 0) > 1 : false;
-              next[key] = m[key].by === "name" && twice ? "new" : "move";
-            }
-            return next;
-          });
-        })
-        .catch(() => {});
-    }, 500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, rows]);
-
   function removeRow(key: number) {
     setRows((prev) => (prev ? prev.filter((r) => r.key !== key) : prev));
   }
@@ -319,11 +279,6 @@ export default function BulkUploadStudentsPage() {
             profile: "STUDENT",
             // Bulk uploads: each student's password is their Login ID (MemberId).
             passwordIsMemberId: true,
-            // Already in the institute? Move them, don't create a second account.
-            // Already in the institute? Move them, don't create a second account.
-            // A same-name match the admin marked "different student" is created as new.
-            moveExisting: true,
-            allowSame: matches[r.key]?.by === "name" && choice[r.key] === "new",
             programMemberships:
               r.centerName.trim() && r.sectionName.trim()
                 ? resolveRowForPrograms(r)
@@ -335,7 +290,7 @@ export default function BulkUploadStudentsPage() {
         const d = await res.json().catch(() => ({}));
         const name = [r.firstName, r.lastName].filter(Boolean).join(" ");
         if (!res.ok || d.error) out.push({ key: r.key, ok: false, name, error: d.error || "Failed" });
-        else out.push({ key: r.key, ok: true, name, memberId: d.memberId, password: d.password, moved: !!d.moved });
+        else out.push({ key: r.key, ok: true, name, memberId: d.memberId, password: d.password });
       } catch {
         out.push({ key: r.key, ok: false, error: "Network error" });
       }
@@ -346,7 +301,7 @@ export default function BulkUploadStudentsPage() {
   }
 
   function downloadCredentials() {
-    const created = results.filter((r) => r.ok && !r.moved);
+    const created = results.filter((r) => r.ok);
     const csv = [
       "Name,Login ID,Password",
       ...created.map((r) => `${(r.name || "").replace(/,/g, " ")},${r.memberId},${r.password}`),
@@ -485,13 +440,6 @@ export default function BulkUploadStudentsPage() {
               </button>
             </div>
 
-            {Object.keys(matches).length > 0 && (
-              <div className="rounded-md bg-blue-50 px-4 py-3 text-sm text-blue-900 ring-1 ring-blue-200" data-testid="match-banner">
-                <b>{Object.keys(matches).filter((k) => matches[Number(k)].by !== "name" || choice[Number(k)] !== "new").length} student(s) are already in the institute.</b> They will be{" "}
-                <b>moved</b> to the program you picked (same account, marks and password) — no second account is created. Their old program is replaced. Check the &quot;Already in the institute?&quot; column.
-              </div>
-            )}
-
             <div className="overflow-x-auto rounded-xl bg-white ring-1 ring-black/5">
               <table className="w-full text-sm">
                 <thead>
@@ -503,7 +451,6 @@ export default function BulkUploadStudentsPage() {
                     <th className="px-3 py-2 font-medium">Contact</th>
                     <th className="px-3 py-2 font-medium">Center</th>
                     <th className="px-3 py-2 font-medium">Section</th>
-                    <th className="px-3 py-2 font-medium">Already in the institute?</th>
                     <th className="px-3 py-2 font-medium"></th>
                   </tr>
                 </thead>
@@ -564,33 +511,6 @@ export default function BulkUploadStudentsPage() {
                             className="w-28 rounded border border-slate-200 px-2 py-1 text-xs"
                           />
                         </td>
-                        <td className="px-3 py-1.5 text-xs" data-testid={`match-${r.key}`}>
-                          {matches[r.key] ? (
-                            matches[r.key].by === "name" ? (
-                              <div>
-                                <div className="text-amber-700">
-                                  Same name as <b>{matches[r.key].existing.memberId}</b>
-                                  {matches[r.key].existing.inactive ? " (deactivated)" : ""}
-                                </div>
-                                <select
-                                  value={choice[r.key] || "move"}
-                                  onChange={(e) => setChoice((c) => ({ ...c, [r.key]: e.target.value as "move" | "new" }))}
-                                  className="mt-0.5 rounded border border-slate-300 px-1 py-0.5 text-xs"
-                                  aria-label="Same person or different student"
-                                >
-                                  <option value="move">Same student — move to this program</option>
-                                  <option value="new">Different student — add as new</option>
-                                </select>
-                              </div>
-                            ) : (
-                              <span className="text-blue-700">
-                                Already exists: <b>{matches[r.key].existing.memberId}</b> — will be moved
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">New</span>
-                          )}
-                        </td>
                         <td className="px-3 py-1.5 text-xs">
                           {err ? (
                             <span className="text-amber-700" title={err}>
@@ -646,22 +566,7 @@ export default function BulkUploadStudentsPage() {
               </h2>
             </div>
 
-            {results.some((r) => r.ok && r.moved) && (
-              <div className="mt-6 rounded-md bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-amber-200">
-                <div className="mb-1 font-medium">
-                  {results.filter((r) => r.ok && r.moved).length} student(s) already existed — moved, no duplicate created
-                </div>
-                {results
-                  .filter((r) => r.ok && r.moved)
-                  .map((r) => (
-                    <div key={r.key}>
-                      Row {r.key + 2}: {r.name} ({r.memberId}) — kept the same account, marks and password
-                    </div>
-                  ))}
-              </div>
-            )}
-
-            {results.some((r) => r.ok && !r.moved) && (
+            {results.some((r) => r.ok) && (
               <div className="mt-6">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-medium text-slate-700">Login credentials — share with students</h3>
@@ -683,7 +588,7 @@ export default function BulkUploadStudentsPage() {
                     </thead>
                     <tbody>
                       {results
-                        .filter((r) => r.ok && !r.moved)
+                        .filter((r) => r.ok)
                         .map((r) => (
                           <tr key={r.key} className="border-t border-slate-100">
                             <td className="px-3 py-1.5 text-slate-700">{r.name}</td>
