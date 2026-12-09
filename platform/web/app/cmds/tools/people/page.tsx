@@ -20,6 +20,7 @@ type Member = {
   profile: string;
   contactNumber: string;
   category?: string;
+  studentClass?: string;
   status: string;
   programMemberships?: Mapping[];
   enrolledCourseIds?: string[];
@@ -152,6 +153,14 @@ export default function PeoplePage() {
             )}
             {isAdmin && profile === "STUDENT" && (
               <Link
+                href="/cmds/tools/people/duplicates"
+                className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              >
+                Find Duplicates
+              </Link>
+            )}
+            {isAdmin && profile === "STUDENT" && (
+              <Link
                 href="/cmds/tools/people/bulk"
                 className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
               >
@@ -267,6 +276,7 @@ export default function PeoplePage() {
                 <th className="px-4 py-2 font-medium">Institute ID</th>
                 <th className="px-4 py-2 font-medium">Email</th>
                 <th className="px-4 py-2 font-medium">Contact</th>
+                {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Class</th>}
                 {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Category</th>}
                 <th className="px-4 py-2 font-medium">Role</th>
                 <th className="px-4 py-2 font-medium">Status</th>
@@ -305,6 +315,9 @@ export default function PeoplePage() {
                     <td className="px-4 py-3 text-slate-500">{m.memberId}</td>
                     <td className="px-4 py-3 text-slate-500">{m.email || "—"}</td>
                     <td className="px-4 py-3 text-slate-500">{m.contactNumber || "—"}</td>
+                    {profile === "STUDENT" && (
+                      <td className="px-4 py-3 text-slate-500" data-testid="class-cell">{m.studentClass || "—"}</td>
+                    )}
                     {profile === "STUDENT" && (
                       <td className="px-4 py-3 text-slate-500">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
                     )}
@@ -689,6 +702,7 @@ function EditMemberModal({
   const [email, setEmail] = useState(member.email);
   const [contactNumber, setContactNumber] = useState(member.contactNumber);
   const [category, setCategory] = useState(member.category || "");
+  const [studentClass, setStudentClass] = useState(member.studentClass || "");
   const [memberProfile, setMemberProfile] = useState(member.profile);
   const [mappings, setMappings] = useState(() =>
     resolveMappingNames(member.programMemberships || [], programs, centers, sections)
@@ -712,6 +726,7 @@ function EditMemberModal({
           contactNumber,
           profile: memberProfile,
           category,
+          studentClass,
           programMemberships: mappings.map(({ programId, centerId, sectionId }) => ({
             programId,
             centerId,
@@ -753,6 +768,7 @@ function EditMemberModal({
               ))}
             </select>
           </label>
+          {memberProfile === "STUDENT" && <ClassSelect value={studentClass} onChange={setStudentClass} />}
           <div className="col-span-2">
             <Field label="Email" value={email} onChange={setEmail} />
           </div>
@@ -838,6 +854,7 @@ function AddMemberModal({
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [category, setCategory] = useState("");
+  const [studentClass, setStudentClass] = useState("");
   const [password, setPassword] = useState("");
   const [mappings, setMappings] = useState<
     (Mapping & { programName: string; centerName: string; sectionName: string })[]
@@ -845,8 +862,9 @@ function AddMemberModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<{ loginId: string; password: string } | null>(null);
+  const [movedNote, setMovedNote] = useState("");
 
-  async function submit() {
+  async function submit(moveExisting = false, allowSame = false) {
     setError("");
     if (!firstName.trim()) return setError("First name is required.");
     setSaving(true);
@@ -861,8 +879,11 @@ function AddMemberModal({
           email,
           contactNumber,
           category,
+          studentClass,
           profile,
           password,
+          moveExisting,
+          allowSame,
           programMemberships: mappings.map(({ programId, centerId, sectionId }) => ({
             programId,
             centerId,
@@ -871,8 +892,24 @@ function AddMemberModal({
         }),
       });
       const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && d.duplicate) {
+        if (confirm(`${d.error}\n\nOK = move ${d.existing?.name || "them"} to the program you picked (same account, marks and password).\nCancel = don't move.`)) {
+          setSaving(false);
+          return submit(true, allowSame);
+        }
+        // same name only: it may really be a different student
+        if (d.nameOnly && confirm(`Is this a DIFFERENT student who just has the same name?\n\nOK = add as a new, separate student.\nCancel = stop, nothing is added.`)) {
+          setSaving(false);
+          return submit(false, true);
+        }
+        return;
+      }
       if (!res.ok) {
         setError(d.error || "Failed to add member");
+        return;
+      }
+      if (d.moved) {
+        setMovedNote(`${d.name || d.memberId} (${d.memberId}) already existed — moved to the new program. Same account, marks and password.`);
         return;
       }
       // Show the login credentials once so the admin can share them. No email
@@ -882,6 +919,20 @@ function AddMemberModal({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (movedNote) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+        <div className="w-[440px] rounded-lg bg-white p-6 shadow-xl">
+          <h3 className="text-lg font-semibold text-slate-800">Student moved</h3>
+          <p className="mt-2 text-sm text-slate-600">{movedNote}</p>
+          <div className="mt-5 flex justify-end">
+            <button onClick={onDone} className="rounded bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">Done</button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (created) {
@@ -937,6 +988,7 @@ function AddMemberModal({
           <Field label="Last name" value={lastName} onChange={setLastName} />
           <Field label="Institute ID (auto from name if blank)" value={memberId} onChange={setMemberId} />
           <Field label="Contact" value={contactNumber} onChange={setContactNumber} />
+          {profile === "STUDENT" && <ClassSelect value={studentClass} onChange={setStudentClass} />}
           {profile === "STUDENT" && <CategorySelect value={category} onChange={setCategory} />}
           <div className="col-span-2">
             <Field label="Email" value={email} onChange={setEmail} />
@@ -975,7 +1027,7 @@ function AddMemberModal({
             Cancel
           </button>
           <button
-            onClick={submit}
+            onClick={() => submit()}
             disabled={saving}
             className="rounded bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
           >
@@ -1173,6 +1225,22 @@ function SendEmailModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// Student class — a plain text box (as the institute drew it). Saved in capital letters.
+function ClassSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-slate-600">Class</span>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        maxLength={30}
+        className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-500"
+        data-testid="class-select"
+      />
+    </label>
   );
 }
 
