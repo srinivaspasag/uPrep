@@ -260,19 +260,19 @@ export default function PeoplePage() {
         </div>
 
         {/* Table */}
-        <div className="mt-4 overflow-hidden rounded border border-slate-200">
+        <div className="mt-4 overflow-x-auto rounded border border-slate-200">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-2 font-medium">Name</th>
-                <th className="px-4 py-2 font-medium">Institute ID</th>
-                <th className="px-4 py-2 font-medium">Email</th>
-                <th className="px-4 py-2 font-medium">Contact</th>
-                {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Class</th>}
-                {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Category</th>}
-                <th className="px-4 py-2 font-medium">Role</th>
-                <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Actions</th>
+                <th className="px-3 py-2 font-medium">Name</th>
+                <th className="px-3 py-2 font-medium">Institute ID</th>
+                <th className="px-3 py-2 font-medium">Email</th>
+                <th className="px-3 py-2 font-medium">Contact</th>
+                {profile === "STUDENT" && <th className="px-3 py-2 font-medium">Class</th>}
+                {profile === "STUDENT" && <th className="px-3 py-2 font-medium">Category</th>}
+                <th className="px-3 py-2 font-medium">Role</th>
+                <th className="px-3 py-2 font-medium">Status</th>
+                <th className="px-3 py-2 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -296,7 +296,7 @@ export default function PeoplePage() {
               ) : (
                 members.map((m) => (
                   <tr key={m.id} className="border-b border-slate-100 hover:bg-slate-50">
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <div className="flex items-center gap-2">
                         <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
                           {(m.firstName || "?").charAt(0).toUpperCase()}
@@ -304,24 +304,24 @@ export default function PeoplePage() {
                         {m.firstName} {m.lastName}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-slate-500">{m.memberId}</td>
-                    <td className="px-4 py-3 text-slate-500">{m.email || "—"}</td>
-                    <td className="px-4 py-3 text-slate-500">{m.contactNumber || "—"}</td>
+                    <td className="px-3 py-3 text-slate-500">{m.memberId}</td>
+                    <td className="px-3 py-3 text-slate-500">{m.email || "—"}</td>
+                    <td className="px-3 py-3 text-slate-500">{m.contactNumber || "—"}</td>
                     {profile === "STUDENT" && (
-                      <td className="px-4 py-3 text-slate-500" data-testid="class-cell">{m.studentClass || "—"}</td>
+                      <td className="px-3 py-3 text-slate-500" data-testid="class-cell">{m.studentClass || "—"}</td>
                     )}
                     {profile === "STUDENT" && (
-                      <td className="px-4 py-3 text-slate-500">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
+                      <td className="px-3 py-3 text-slate-500">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
                     )}
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-600">
                         {m.profile}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <span className="text-emerald-600">● {m.status}</span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <div className="flex gap-2 text-xs">
                         {/* Teachers: view only, plus helping students
                             (reset password / Login as) — lib/roles */}
