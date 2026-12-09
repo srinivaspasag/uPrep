@@ -62,7 +62,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const test: any = ObjectId.isValid(testId) ? await db.collection("tests").findOne({ _id: new ObjectId(testId) }, { projection: { name: 1 } }) : null;
   if (!test) return NextResponse.json({ error: "Test not found" }, { status: 404 });
 
+  const tests = db.collection("tests");
   if (b.action === "close") {
+    // Process 1 of 2: results open for students immediately. Remember what it was, for Reopen.
+    const cur: any = await tests.findOne({ _id: new ObjectId(testId) }, { projection: { resultVisibility: 1, prevResultVisibility: 1 } });
+    const was = String(cur?.resultVisibility || "VISIBLE").toUpperCase();
+    if (was !== "VISIBLE") await tests.updateOne({ _id: new ObjectId(testId) }, { $set: { prevResultVisibility: was, resultVisibility: "VISIBLE", lastUpdated: now } });
     const docs: any[] = await db.collection(COLL).find({ orgId, testId, recordState: "ACTIVE" }).toArray();
     const real = docs.filter((d) => !d.closedManually);
     if (!real.length) {
@@ -80,10 +85,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         { $set: { prevStartAt: d.startAt ?? null, prevEndAt: d.endAt ?? null, startAt: Math.min(Number(d.startAt) || now, now - 1000), endAt: now, closedAt: now, closedBy: a.s.id, lastUpdated: now } }
       );
     }
-    return NextResponse.json({ ok: true, ...(await state(db, orgId, testId)) });
+    return NextResponse.json({ ok: true, ...(await state(db, orgId, testId)), resultVisibility: String(((await tests.findOne({ _id: new ObjectId(testId) }, { projection: { resultVisibility: 1 } })) as any)?.resultVisibility || "VISIBLE").toUpperCase() });
   }
 
   if (b.action === "reopen") {
+    const cur: any = await tests.findOne({ _id: new ObjectId(testId) }, { projection: { prevResultVisibility: 1 } });
+    if (cur?.prevResultVisibility) await tests.updateOne({ _id: new ObjectId(testId) }, { $set: { resultVisibility: cur.prevResultVisibility, lastUpdated: now }, $unset: { prevResultVisibility: "" } });
     await db.collection(COLL).deleteMany({ orgId, testId, closedManually: true });
     const docs: any[] = await db.collection(COLL).find({ orgId, testId, recordState: "ACTIVE", closedAt: { $gt: 0 } }).toArray();
     for (const d of docs)
@@ -91,7 +98,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         { _id: d._id },
         { $set: { startAt: d.prevStartAt ?? null, endAt: d.prevEndAt ?? null, lastUpdated: now }, $unset: { closedAt: "", closedBy: "", prevStartAt: "", prevEndAt: "" } }
       );
-    return NextResponse.json({ ok: true, ...(await state(db, orgId, testId)) });
+    return NextResponse.json({ ok: true, ...(await state(db, orgId, testId)), resultVisibility: String(((await tests.findOne({ _id: new ObjectId(testId) }, { projection: { resultVisibility: 1 } })) as any)?.resultVisibility || "VISIBLE").toUpperCase() });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
 }
