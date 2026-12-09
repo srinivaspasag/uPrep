@@ -66,6 +66,14 @@ export default function PeoplePage() {
 
   useEffect(() => {
     setSessionState(getSession());
+    // The tab's stored login is empty in a new tab / window, which used to hide Edit and
+    // Deactivate. Ask the server who is signed in (the same check the rest of the console uses).
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.result) setSessionState(d.result);
+      })
+      .catch(() => {});
     fetch("/api/cmds/tools/academic")
       .then((r) => r.json())
       .then((d) => {
@@ -260,7 +268,7 @@ export default function PeoplePage() {
         </div>
 
         {/* Table */}
-        <div className="mt-4 overflow-hidden rounded border border-slate-200">
+        <div className="mt-4 overflow-x-auto rounded border border-slate-200">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -271,7 +279,7 @@ export default function PeoplePage() {
                 {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Category</th>}
                 <th className="px-4 py-2 font-medium">Role</th>
                 <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Actions</th>
+                <th className="sticky right-0 z-10 bg-slate-50 px-4 py-2 font-medium shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.18)]">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -317,8 +325,8 @@ export default function PeoplePage() {
                     <td className="px-4 py-3">
                       <span className="text-emerald-600">● {m.status}</span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex gap-2 text-xs">
+                    <td className="sticky right-0 z-10 bg-white px-4 py-3 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.18)]" data-testid="actions-cell">
+                      <div className="flex w-[190px] flex-wrap gap-x-3 gap-y-1 text-xs">
                         {/* Teachers: view only, plus helping students
                             (reset password / Login as) — lib/roles */}
                         {isAdmin && (
