@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { resolveOrgId } from "@/lib/org-scope";
@@ -51,7 +52,7 @@ type CreateBody = { name?: string; courseIds?: string[]; orgId?: string };
 
 export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => ({}))) as CreateBody;
-  const name = (b.name || "").trim();
+  const name = upperName(b.name);
   const orgId = await resolveOrgId(req, b.orgId);
   if (!name) return NextResponse.json({ error: "Section name is required" }, { status: 400 });
 

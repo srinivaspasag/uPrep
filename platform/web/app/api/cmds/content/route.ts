@@ -1,5 +1,6 @@
 import { nameDate } from "@/lib/testDate";
 import { NextRequest, NextResponse } from "next/server";
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { LOCKED_MSG, testLockedFor } from "@/lib/testLock";
@@ -328,7 +329,7 @@ export async function PATCH(req: NextRequest) {
 
   const set: Record<string, unknown> = { lastUpdated: Date.now() };
   if (b.action === "rename") {
-    const name = (b.name || "").trim();
+    const name = upperName(b.name);
     if (!name) return NextResponse.json({ error: "Name is required" }, { status: 400 });
     set.name = name;
   } else if (b.action === "move") {
@@ -460,7 +461,7 @@ export async function POST(req: NextRequest) {
 
   const body = (await req.json().catch(() => ({}))) as CreateBody;
   const kind = (body.kind || "").toLowerCase();
-  const name = (body.name || "").trim();
+  const name = upperName(body.name);
   const orgId = await resolveOrgId(req, body.orgId);
   const userId = body.userId || "";
   if (!name) return NextResponse.json({ error: "Name is required" }, { status: 400 });

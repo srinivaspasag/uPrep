@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
 import { isAdminProfile } from "@/lib/roles";
 
@@ -144,7 +145,7 @@ export async function cleanParts(db: any, orgId: string, input: any[], old: Prep
   const byId = new Map(staff.map((s) => [String(s._id), s]));
   const out: PrepPart[] = [];
   for (const p of input) {
-    const subject = String(p?.subject || "").trim();
+    const subject = upperName(p?.subject);
     const target = Math.round(Number(p?.target));
     const f = byId.get(String(p?.facultyId || ""));
     if (!subject) return "Every row needs a subject.";
@@ -153,7 +154,7 @@ export async function cleanParts(db: any, orgId: string, input: any[], old: Prep
     // optional topics: [{name, target}] — the subject's target becomes their total
     const topics: { name: string; target: number }[] = [];
     for (const t of Array.isArray(p?.topics) ? p.topics : []) {
-      const name = String(t?.name || "").trim().slice(0, 60);
+      const name = upperName(t?.name).slice(0, 60);
       const tt = Math.round(Number(t?.target));
       if (!name) continue;
       if (!(tt >= 1 && tt <= 500)) return `${subject} → ${name}: topic question count must be 1–500.`;
@@ -169,8 +170,8 @@ export async function cleanParts(db: any, orgId: string, input: any[], old: Prep
       target: topics.length ? topics.reduce((s, t) => s + t.target, 0) : target,
       questionIds: prev?.questionIds || [],
       topics,
-      topicOf: Object.fromEntries(Object.entries(prev?.topicOf || {}).filter(([, tn]) => topics.some((t) => t.name === tn))),
-      topicReviewed: Object.fromEntries(Object.entries(prev?.topicReviewed || {}).filter(([tn]) => topics.some((t) => t.name === tn && prev?.topics?.some((o) => o.name === tn && o.target === t.target)))),
+      topicOf: Object.fromEntries(Object.entries(prev?.topicOf || {}).map(([q, tn]) => [q, upperName(tn)]).filter(([, tn]) => topics.some((t) => t.name === tn))),
+      topicReviewed: Object.fromEntries(Object.entries(prev?.topicReviewed || {}).map(([tn, v]) => [upperName(tn), v]).filter(([tn]) => topics.some((t) => t.name === tn && prev?.topics?.some((o) => upperName(o.name) === tn && o.target === t.target)))),
     });
   }
   return out;

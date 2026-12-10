@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
 import { isGenericSection, subjectForQuestions } from "@/lib/sectionSubject";
 import { ObjectId } from "mongodb";
@@ -118,7 +119,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
     // Metadata — always editable.
     if (body.name !== undefined) {
-      const name = body.name.trim();
+      const name = upperName(body.name);
       if (!name) return NextResponse.json({ error: "Test name is required" }, { status: 400 });
       set.name = name;
     }

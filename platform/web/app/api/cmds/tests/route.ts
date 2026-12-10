@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
 import { isGenericSection, subjectForQuestions } from "@/lib/sectionSubject";
 import { ObjectId, Long } from "mongodb";
@@ -183,7 +184,7 @@ type CreateTestBody = {
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as CreateTestBody;
 
-  const name = (body.name || "").trim();
+  const name = upperName(body.name);
   const durationMin = Math.max(1, Math.round(Number(body.durationMin) || 30));
   const orgId = await resolveOrgId(req, body.orgId);
   const actorId = body.userId || "";

@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongo";
 import { resolveOrgId } from "@/lib/org-scope";
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
   if (!isAdminProfile(session?.profile)) return NextResponse.json({ error: "Only institute admins can plan tests." }, { status: 403 });
   const b = await req.json().catch(() => ({}));
   const orgId = await resolveOrgId(req, b.orgId);
-  const name = String(b.name || "").trim();
+  const name = upperName(b.name);
   if (!name) return NextResponse.json({ error: "Test name is required" }, { status: 400 });
   try {
     const db = await getDb();

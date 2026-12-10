@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { resolveOrgId } from "@/lib/org-scope";
@@ -247,7 +248,7 @@ type AddBody = {
 export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => ({}))) as AddBody;
   const kind = (b.kind || "").toLowerCase();
-  const name = (b.name || "").trim();
+  const name = upperName(b.name);
   const orgId = await resolveOrgId(req, b.orgId);
   const userId = await actingUserId(req);
   const auth = { orgId, userId, callingUserId: userId };
@@ -401,7 +402,7 @@ export async function PATCH(req: NextRequest) {
   const coll = COLL[kind];
   if (!coll || !b.id || !ObjectId.isValid(b.id))
     return NextResponse.json({ error: "id and valid kind required" }, { status: 400 });
-  const name = (b.name || "").trim();
+  const name = upperName(b.name);
   if (!name) return NextResponse.json({ error: "Name is required" }, { status: 400 });
   const orgId = await resolveOrgId(req, b.orgId);
   const userId = await actingUserId(req);
