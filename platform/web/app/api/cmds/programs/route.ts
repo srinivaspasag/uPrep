@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
 import { DEFAULT_ORG_ID } from "@/lib/config";
@@ -54,7 +55,7 @@ export async function POST(req: NextRequest) {
     departmentId?: string;
     orgId?: string;
   };
-  const name = (b.name || "").trim();
+  const name = upperName(b.name);
   const orgId = await resolveOrgId(req, b.orgId);
   if (!name) return NextResponse.json({ error: "Program name is required" }, { status: 400 });
 

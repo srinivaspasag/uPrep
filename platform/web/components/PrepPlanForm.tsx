@@ -66,7 +66,7 @@ export default function PrepPlanForm({
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <label className="text-sm text-slate-600">
           Test name
-          <input className={`${input} mt-1 w-full`} value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="e.g. WT-09 PHY & MATHS (05.12.26)" required />
+          <input className={`${input} uppercase mt-1 w-full`} value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="e.g. WT-09 PHY & MATHS (05.12.26)" required />
         </label>
         <label className="text-sm text-slate-600">
           Test Category
@@ -107,7 +107,7 @@ export default function PrepPlanForm({
           {p.parts.map((r, i) => (
             <tr key={i}>
               <td className="py-1 pr-2">
-                <input className={`${input} w-full`} value={r.subject} onChange={(e) => setPart(i, { subject: e.target.value })} placeholder="Physics" aria-label={`Subject ${i + 1}`} />
+                <input className={`${input} uppercase w-full`} value={r.subject} onChange={(e) => setPart(i, { subject: e.target.value })} placeholder="Physics" aria-label={`Subject ${i + 1}`} />
               </td>
               <td className="py-1 pr-2">
                 <select className={`${input} w-full`} value={r.facultyId} onChange={(e) => setPart(i, { facultyId: e.target.value })} aria-label={`Faculty ${i + 1}`}>
@@ -124,7 +124,7 @@ export default function PrepPlanForm({
                 <input type="number" min={1} max={500} className={`${input} w-24`} value={topicSum(r.topicsText) || r.target} disabled={!!topicSum(r.topicsText)} title={topicSum(r.topicsText) ? "Total of the topics" : ""} onChange={(e) => setPart(i, { target: e.target.value })} aria-label={`Questions ${i + 1}`} />
               </td>
               <td className="py-1 pr-2">
-                <input className={`${input} w-full`} value={r.topicsText || ""} onChange={(e) => setPart(i, { topicsText: e.target.value })} placeholder="Fluids:5, Optics:10" aria-label={`Topics ${i + 1}`} />
+                <input className={`${input} uppercase w-full`} value={r.topicsText || ""} onChange={(e) => setPart(i, { topicsText: e.target.value })} placeholder="Fluids:5, Optics:10" aria-label={`Topics ${i + 1}`} />
               </td>
               <td className="py-1 text-right">
                 {p.parts.length > 1 && (

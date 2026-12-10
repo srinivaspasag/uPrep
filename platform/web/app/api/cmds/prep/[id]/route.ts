@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
@@ -65,7 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const set: any = { lastUpdated: Date.now() };
   if (b.name !== undefined) {
     if (!String(b.name).trim()) return NextResponse.json({ error: "Test name is required" }, { status: 400 });
-    set.name = String(b.name).trim();
+    set.name = upperName(b.name);
   }
   if (b.category !== undefined) set.category = normalizeCategoryCode(b.category || "") || null;
   if (b.dueDate !== undefined) set.dueDate = cleanDate(b.dueDate);

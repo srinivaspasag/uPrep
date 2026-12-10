@@ -1,3 +1,4 @@
+import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/mongo";
@@ -189,7 +190,7 @@ type AddBody = {
 // stored locally, so /api/auth/login can authenticate it directly against Mongo.
 export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => ({}))) as AddBody;
-  const firstName = (b.firstName || "").trim();
+  const firstName = upperName(b.firstName);
   const profile = (b.profile || "STUDENT").toUpperCase();
   const orgId = await resolveOrgId(req, b.orgId);
   if (!firstName) return NextResponse.json({ error: "First name is required" }, { status: 400 });
@@ -251,7 +252,7 @@ export async function POST(req: NextRequest) {
       orgId,
       memberId,
       firstName,
-      lastName: (b.lastName || "").trim(),
+      lastName: upperName(b.lastName),
       email: (b.email || "").trim().toLowerCase(),
       profile,
       contactNumber: (b.contactNumber || "").trim(),
@@ -312,8 +313,8 @@ export async function PATCH(req: NextRequest) {
     if (denied) return NextResponse.json({ error: denied }, { status: denied === "Member not found" ? 404 : 403 });
     const now = Date.now();
     const set: Record<string, unknown> = {
-      firstName: (b.firstName || "").trim(),
-      lastName: (b.lastName || "").trim(),
+      firstName: upperName(b.firstName),
+      lastName: upperName(b.lastName),
       email: (b.email || "").trim(),
       contactNumber: (b.contactNumber || "").trim(),
       lastUpdated: now,
