@@ -64,9 +64,9 @@ export async function GET(req: NextRequest) {
         .filter(Boolean) as any[];
       const tests = await db.collection("tests").find({ _id: { $in: testOids } }).toArray();
       const byId = new Map((tests as any[]).map((t) => [String(t._id), t]));
-      // When a test was held: its schedule's start, else the date in its name
-      // ("WT-19 (07.12.26)"), else when it was created. Never "last attempted" —
-      // late attempts by absent students used to float old tests to the top.
+      // When a test was held: the date in its name ("WT-19 (07.12.26)"), else its schedule's
+      // start, else when it was created. Never "last attempted" — late attempts by absent
+      // students used to float old tests to the top.
       const sched: any[] = await db
         .collection("testschedules")
         .find({ orgId, testId: { $in: grouped.map((g: any) => String(g._id)) }, recordState: "ACTIVE" } as any)
@@ -83,7 +83,10 @@ export async function GET(req: NextRequest) {
         const t: any = byId.get(id);
         const name = t?.name || t?.title || "Test";
         const created = Number(t?.timeCreated) || (ObjectId.isValid(id) ? new ObjectId(id).getTimestamp().getTime() : 0);
-        const date = startOf.get(id) || nameDate(name) || created || Number(g.lastAt) || 0;
+        // The date written in the test's own name ("WT-17 (23.11.26)") is THE date. A schedule only
+        // decides it when the name has none — a test scheduled again later (practice, re-test) must
+        // not jump to the top with the new day's date.
+        const date = nameDate(name) || startOf.get(id) || created || Number(g.lastAt) || 0;
         // subjects: the test's own sections (a "General" section is skipped), else a subject named in the title
         const secs = Array.from(
           new Set(((t?.metadata || []) as any[]).map((m) => String(m?.name || "").trim()).filter((n) => n && !isGenericSection(n)))
