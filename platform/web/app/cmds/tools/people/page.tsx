@@ -153,6 +153,14 @@ export default function PeoplePage() {
             )}
             {isAdmin && profile === "STUDENT" && (
               <Link
+                href="/cmds/tools/people/duplicates"
+                className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              >
+                Find Duplicates
+              </Link>
+            )}
+            {isAdmin && profile === "STUDENT" && (
+              <Link
                 href="/cmds/tools/people/bulk"
                 className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
               >
@@ -850,8 +858,9 @@ function AddMemberModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<{ loginId: string; password: string } | null>(null);
+  const [movedNote, setMovedNote] = useState("");
 
-  async function submit() {
+  async function submit(moveExisting = false, allowSame = false) {
     setError("");
     if (!firstName.trim()) return setError("First name is required.");
     setSaving(true);
@@ -869,6 +878,8 @@ function AddMemberModal({
           studentClass,
           profile,
           password,
+          moveExisting,
+          allowSame,
           programMemberships: mappings.map(({ programId, centerId, sectionId }) => ({
             programId,
             centerId,
@@ -877,8 +888,24 @@ function AddMemberModal({
         }),
       });
       const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && d.duplicate) {
+        if (confirm(`${d.error}\n\nOK = move ${d.existing?.name || "them"} to the program you picked (same account, marks and password).\nCancel = don't move.`)) {
+          setSaving(false);
+          return submit(true, allowSame);
+        }
+        // same name only: it may really be a different student
+        if (d.nameOnly && confirm(`Is this a DIFFERENT student who just has the same name?\n\nOK = add as a new, separate student.\nCancel = stop, nothing is added.`)) {
+          setSaving(false);
+          return submit(false, true);
+        }
+        return;
+      }
       if (!res.ok) {
         setError(d.error || "Failed to add member");
+        return;
+      }
+      if (d.moved) {
+        setMovedNote(`${d.name || d.memberId} (${d.memberId}) already existed — moved to the new program. Same account, marks and password.`);
         return;
       }
       // Show the login credentials once so the admin can share them. No email
@@ -888,6 +915,20 @@ function AddMemberModal({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (movedNote) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+        <div className="w-[440px] rounded-lg bg-white p-6 shadow-xl">
+          <h3 className="text-lg font-semibold text-slate-800">Student moved</h3>
+          <p className="mt-2 text-sm text-slate-600">{movedNote}</p>
+          <div className="mt-5 flex justify-end">
+            <button onClick={onDone} className="rounded bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">Done</button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (created) {
@@ -982,7 +1023,7 @@ function AddMemberModal({
             Cancel
           </button>
           <button
-            onClick={submit}
+            onClick={() => submit()}
             disabled={saving}
             className="rounded bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
           >

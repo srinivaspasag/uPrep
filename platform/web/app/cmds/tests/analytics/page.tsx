@@ -461,7 +461,7 @@ export default function TestAnalyticsPage() {
 
                 {tab === "details" && (
                   <div className="mt-5 grid gap-6 lg:grid-cols-[240px_1fr]">
-                    {/* Test summary + Leader Board (top 10), like the legacy
+                    {/* Test summary + Leader Board (top 20), like the legacy
                         Test Details side panel. */}
                     <aside className="space-y-4">
                       <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
@@ -481,7 +481,7 @@ export default function TestAnalyticsPage() {
                       <div className="rounded-lg border border-slate-200 p-4">
                         <div className="flex items-baseline justify-between">
                           <h3 className="text-sm font-semibold text-slate-700">Leader Board</h3>
-                          {detail.resultSheet.length > 10 && (
+                          {detail.resultSheet.length > 20 && (
                             <button onClick={() => setTab("results")} className="text-xs text-blue-600 hover:underline">
                               View all
                             </button>
@@ -491,7 +491,7 @@ export default function TestAnalyticsPage() {
                           <p className="mt-2 text-xs text-slate-400">No finished attempts yet.</p>
                         ) : (
                           <ol className="mt-2 space-y-2.5">
-                            {detail.resultSheet.slice(0, 10).map((r) => (
+                            {detail.resultSheet.slice(0, 20).map((r) => (
                               <li key={r.userId} className="flex gap-3 text-sm">
                                 <span className="w-5 shrink-0 text-right font-semibold text-slate-500">{r.rank}.</span>
                                 <div className="min-w-0">
