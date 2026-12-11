@@ -453,7 +453,7 @@ export async function testAnalytics(db: any, orgId: string, testId: string, stud
     };
 
     // Top performers = best-scoring students (result sheet is already sorted).
-    const topPerformers = resultSheet.slice(0, 5).map((r) => ({
+    const topPerformers = resultSheet.slice(0, 20).map((r) => ({
       name: r.name,
       memberId: r.memberId,
       score: r.score,

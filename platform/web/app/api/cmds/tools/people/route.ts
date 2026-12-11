@@ -1,6 +1,7 @@
-import { upperName } from "@/lib/upperName";
 import { NextRequest, NextResponse } from "next/server";
+import { upperName } from "@/lib/upperName";
 import { ObjectId } from "mongodb";
+import { findExistingStudent } from "@/lib/peopleMatch";
 import { getDb } from "@/lib/mongo";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { hashPassword, generatePassword } from "@/lib/password";
@@ -182,7 +183,12 @@ type AddBody = {
   passwordIsMemberId?: boolean;
   programMemberships?: Mapping[];
   category?: string; // students: General / BC / OBC / SC / ST
-  studentClass?: string; // students: free text, e.g. XI
+  studentClass?: string; // students: XI / XII / Dropper
+  // The admin confirmed: if this student already exists, move the existing
+  // account to the chosen program instead of creating a second one.
+  moveExisting?: boolean;
+  // The admin said: yes, a different student who happens to have the same name.
+  allowSame?: boolean;
 };
 
 // Add a member (STUDENT/TEACHER/etc). Writes to orgmembers AND makes the account
@@ -218,6 +224,56 @@ export async function POST(req: NextRequest) {
 
     const now = Date.now();
     const _id = new ObjectId();
+
+    // Same person already here? Match on Institute ID, then email, then phone
+    // (active or deactivated). Adding them again used to create a second account
+    // (rahul.sharma2) and leave the old one in the previous program.
+    if (profile === "STUDENT") {
+      {
+        // ID / email / phone first; then the same first + last name (unless the admin said "different student")
+        const hit = await findExistingStudent(db, orgId, b, !b.allowSame);
+        const found: any = hit?.doc || null;
+        const nameOnly = hit?.by === "name";
+        if (found) {
+          const nm = `${found.firstName || ""} ${found.lastName || ""}`.trim();
+          const wasInactive = found.recordState !== "ACTIVE";
+          if (!b.moveExisting)
+            return NextResponse.json(
+              {
+                duplicate: true,
+                nameOnly,
+                existing: { id: String(found._id), name: nm, memberId: found.memberId, inactive: wasInactive },
+                error: `${nameOnly ? "A student with the same name" : "This student"} already exists: ${nm || found.memberId} (${found.memberId})${wasInactive ? " — deactivated" : ""}. Move the existing student instead of creating a second one.`,
+              },
+              { status: 409 }
+            );
+          const mm = (Array.isArray(b.programMemberships) ? b.programMemberships : [])
+            .filter((m) => m && m.programId && m.centerId && m.sectionId)
+            .map((m) => ({ programId: m.programId, centerId: m.centerId, sectionId: m.sectionId, assignedAt: now }));
+          // Moving needs a destination. Without one nothing would change, yet the screen
+          // would say "moved" — so ask for the Program, Center and Section instead.
+          if (!mm.length)
+            return NextResponse.json(
+              { error: "Pick the Program, Center and Section to move this student to (the Section picks it into the list), then press Add." },
+              { status: 400 }
+            );
+          const set: Record<string, unknown> = { recordState: "ACTIVE", lastUpdated: now };
+          set.programMemberships = mm; // replaces the old program
+          if ((b.email || "").trim() && !found.email) set.email = (b.email || "").trim().toLowerCase();
+          if ((b.contactNumber || "").trim() && !found.contactNumber) set.contactNumber = (b.contactNumber || "").trim();
+          await db.collection("orgmembers").updateOne({ _id: found._id }, { $set: set });
+          return NextResponse.json({
+            id: String(found._id),
+            memberId: found.memberId,
+            profile,
+            moved: true,
+            reactivated: wasInactive,
+            name: nm,
+            password: null,
+          });
+        }
+      }
+    }
 
     // memberId is the login username (unique per org). If the admin typed one,
     // honour it (and reject clashes); otherwise auto-generate a friendly, name-
