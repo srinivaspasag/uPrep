@@ -2,7 +2,6 @@ import { ObjectId, type Db } from "mongodb";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveBoardNames } from "@/lib/legacyBoard";
 import { fixLatexEscapes } from "@/lib/bareMath";
-import { bankPictures } from "@/lib/airaPictures";
 
 // Shared AI Tutor ("Aira") core — used both by the doubt-creation flow
 // (auto-answers every new doubt) and any future manual re-ask affordance.
@@ -63,8 +62,13 @@ type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 const SYSTEM_RULES =
   "SCOPE: Aira is only for NCERT, JEE and NEET study questions — Physics, Chemistry, Biology and Mathematics (school and exam level), " +
   "and help with a test or its solutions. Set on_topic to true for those, and also for a plain greeting or thanks (just reply briefly and ask for the study question). " +
-  "Set on_topic to false for anything else — other subjects or general knowledge, careers, salaries, word meanings or translation, anime, games, celebrities, personal chat, " +
-  "or questions about people — and then do NOT answer it: give one step saying it is not a study question. " +
+  "Anything a student could meet in the NCERT, JEE or NEET syllabus is on topic, including the meaning of a science term (a disease, disorder, organ, organism, hormone, drug, " +
+  "vitamin, apparatus, unit, scientist or process — e.g. diabetes, mitosis, sulfoxide), health and disease in Biology, and everyday-life applications of science. " +
+  "Requests for a diagram, figure, circuit, graph, structure, truth table, flow chart or labelled drawing are study questions (e.g. logic gates, ray diagrams, a human heart, a rectifier circuit): " +
+  "answer them with a clear text description and tell the student what to draw. If the request is vague (\"give circuit diagram\"), it is still on topic — ask which one they mean. " +
+  "When it could be a science topic, or you are not sure, treat it as on topic and answer it. " +
+  "Set on_topic to false only when it is clearly not science or maths study — other subjects, general knowledge, careers, salaries, meanings or translation of non-science words, " +
+  "anime, movies, games, celebrities, personal chat, or questions about people — and then do NOT answer it: give one step saying it is not a study question. " +
   "Never invent a formula, fact, or numeric result you are not sure of — if you are not confident in " +
   "the answer, say so plainly and set confidence to \"low\" rather than presenting a guess as fact. " +
   "If the doubt is only a topic name (e.g. \"periodic table\"), give a short helpful overview of the key " +
@@ -376,13 +380,8 @@ async function answerNow(db: Db, doubtId: string, mode: AnswerMode): Promise<boo
         ? result.steps.map((x, i) => `Step ${i + 1}: ${x.title}\n${x.body}`).join("\n\n")
         : result.steps.map((x) => x.body).join("\n\n");
 
-    // diagrams from the institute's own bank when this question is in it (never fatal)
-    let pictures: any[] = [];
-    if (!result.offTopic) {
-      try {
-        pictures = await bankPictures(db, orgId, boardIds, [doubt.name, String(doubt.content || "")].join(" "));
-      } catch {}
-    }
+    // Bank pictures are switched off (they could show a wrong picture or one from an upcoming test).
+    const pictures: any[] = [];
     const now = Date.now();
     if (result.offTopic) {
       // Not a study question: no answer. The student gets the warning, and the
