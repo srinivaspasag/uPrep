@@ -1,7 +1,9 @@
 "use client";
 
 import katex from "katex";
+import "katex/contrib/mhchem"; // \ce{...} chemical equations
 import { wrapBareMath } from "@/lib/bareMath";
+import { cleanChars, repairMath } from "@/lib/mathRepair";
 import { useMemo } from "react";
 
 // Renders chat-style answer text (AI Tutor + human doubt answers): light
@@ -41,10 +43,28 @@ function looksLikeStrayProse(inner: string): boolean {
 function renderMath(inner: string, displayMode: boolean): string {
   if (looksLikeStrayProse(inner)) return escapeHtml(inner);
   try {
-    return katex.renderToString(inner, { displayMode, throwOnError: false });
+    return katex.renderToString(repairMath(inner), { displayMode, throwOnError: true });
   } catch {
-    return escapeHtml(inner);
+    // Still cannot be drawn (e.g. a formula cut off mid-way): show it as plain
+    // readable text, never as a red error.
+    return `<span>${escapeHtml(readable(inner))}</span>`;
   }
+}
+
+// Plain-text version of a formula that KaTeX could not draw.
+function readable(tex: string): string {
+  return tex
+    .replace(/\\(?:text|mathrm|textbf|textit|mathbf|operatorname)\s*\{?/g, "")
+    .replace(/\\(?:,|;|:|!|quad|qquad)/g, " ")
+    .replace(/\\(?:rightleftharpoons|leftrightarrow|leftrightharpoons)/g, "⇌")
+    .replace(/\\(?:rightarrow|to)\b/g, "→")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\(?:left|right)/g, "")
+    .replace(/\\([a-zA-Z]+)/g, "$1")
+    .replace(/[{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // Placeholder marker uses Private Use Area characters — guaranteed not to
@@ -72,6 +92,20 @@ function extractMath(input: string): { text: string; lookup: string[] } {
   return { text, lookup };
 }
 
+// Text between formulas: escaped, with `code`, *italic* and a literal <br> shown as
+// they were meant (models write markdown and HTML line breaks even when told not to).
+function plainInline(t: string): string {
+  return t
+    .split(/(`[^`\n]+`|(?<![\w*])\*[^*\s][^*\n]*?(?<!\s)\*(?![\w*])|<br\s*\/?>)/gi)
+    .map((x) => {
+      if (/^<br\s*\/?>$/i.test(x)) return "<br>";
+      if (x.length > 2 && x.startsWith("`") && x.endsWith("`")) return `<code class="rounded bg-slate-100 px-1 text-[0.92em]">${escapeHtml(x.slice(1, -1))}</code>`;
+      if (x.length > 2 && x.startsWith("*") && x.endsWith("*") && !x.startsWith("**")) return `<em>${escapeHtml(x.slice(1, -1))}</em>`;
+      return escapeHtml(x);
+    })
+    .join("");
+}
+
 // Renders **...** (bold) plus placeholder substitution within one line;
 // everything else is escaped plain text.
 function renderInline(line: string, lookup: string[]): string {
@@ -87,9 +121,9 @@ function renderInline(line: string, lookup: string[]): string {
     const boldParts = part.split(/(\*\*[^*]+\*\*)/g);
     for (const b of boldParts) {
       if (b.startsWith("**") && b.endsWith("**") && b.length >= 4) {
-        out.push(`<strong>${escapeHtml(b.slice(2, -2))}</strong>`);
+        out.push(`<strong>${plainInline(b.slice(2, -2))}</strong>`);
       } else {
-        out.push(escapeHtml(b));
+        out.push(plainInline(b));
       }
     }
   });
@@ -98,11 +132,21 @@ function renderInline(line: string, lookup: string[]): string {
 
 function renderToHtml(input: string): string {
   if (!input) return "";
-  const { text: withPlaceholders, lookup } = extractMath(wrapBareMath(normalizeDelimiters(input)));
+  const { text: withPlaceholders, lookup } = extractMath(wrapBareMath(normalizeDelimiters(cleanChars(input))));
   const lines = withPlaceholders.split("\n");
   const html: string[] = [];
   let listBuffer: { type: "ol" | "ul"; items: string[] } | null = null;
 
+  let table: string[][] | null = null;
+  const flushTable = () => {
+    if (!table) return;
+    const rows = table;
+    table = null;
+    const [head, ...body] = rows;
+    html.push('<div class="overflow-x-auto"><table class="w-full border-collapse text-[0.92em]">');
+    html.push("<thead><tr>" + head.map((c) => `<th class="border border-slate-200 bg-slate-50 px-2 py-1 text-left font-semibold">${renderInline(c, lookup)}</th>`).join("") + "</tr></thead>");
+    html.push("<tbody>" + body.map((r) => "<tr>" + r.map((c) => `<td class="border border-slate-200 px-2 py-1 align-top">${renderInline(c, lookup)}</td>`).join("") + "</tr>").join("") + "</tbody></table></div>");
+  };
   const flushList = () => {
     if (!listBuffer) return;
     const tag = listBuffer.type;
@@ -114,6 +158,21 @@ function renderToHtml(input: string): string {
 
   for (const raw of lines) {
     const line = raw.trim();
+    // markdown table: | a | b | rows, with a |---|---| divider
+    if (/^\|.*\|$/.test(line)) {
+      flushList();
+      const cells = line.slice(1, -1).split("|").map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+      (table ||= []).push(cells);
+      continue;
+    }
+    flushTable();
+    const heading = line.match(/^#{1,4}\s+(.*)$/);
+    if (heading) {
+      flushList();
+      html.push(`<p><strong>${renderInline(heading[1], lookup)}</strong></p>`);
+      continue;
+    }
     const ordered = line.match(/^\d+[.)]\s+(.*)$/);
     const bulleted = !ordered && line.match(/^[-*]\s+(.*)$/);
     if (ordered) {
@@ -137,6 +196,7 @@ function renderToHtml(input: string): string {
     html.push(`<p>${renderInline(line, lookup)}</p>`);
   }
   flushList();
+  flushTable();
   return html.join("");
 }
 
