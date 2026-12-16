@@ -45,7 +45,12 @@ export default function AiReviewQueuePage() {
   return (
     <CmdsShell>
       <div className="mx-auto max-w-[820px] px-8 py-6">
-        <h1 className="text-2xl font-light text-slate-700">AI Tutor — Review Queue</h1>
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-light text-slate-700">AI Tutor — Review Queue</h1>
+          <Link href="/cmds/doubts/alerts" className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+            Aira alerts (non-study questions)
+          </Link>
+        </div>
         <p className="mt-1 text-sm text-slate-500">
           The AI Tutor flagged these doubt answers as low-confidence. Approve to show them to the student, or discard
           if the answer is wrong or unhelpful — nothing here is visible until you act on it.

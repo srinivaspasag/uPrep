@@ -2,6 +2,7 @@ import { ObjectId, type Db } from "mongodb";
 import { DEFAULT_ORG_ID } from "@/lib/config";
 import { resolveBoardNames } from "@/lib/legacyBoard";
 import { fixLatexEscapes } from "@/lib/bareMath";
+import { bankPictures } from "@/lib/airaPictures";
 
 // Shared AI Tutor ("Aira") core — used both by the doubt-creation flow
 // (auto-answers every new doubt) and any future manual re-ask affordance.
@@ -14,7 +15,12 @@ const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const GROQ_URL = process.env.GROQ_URL || "https://api.groq.com/openai/v1/chat/completions"; // override only for local testing
 
 export type AnswerStep = { title: string; body: string };
-export type GuidedAnswer = { steps: AnswerStep[]; confidence: "high" | "low"; reasoning: string };
+export type GuidedAnswer = { steps: AnswerStep[]; confidence: "high" | "low"; reasoning: string; offTopic?: boolean };
+
+// Shown to a student who asks Aira something that is not a study question
+// (NCERT / JEE / NEET: Physics, Chemistry, Biology, Mathematics).
+export const OFF_TOPIC_WARNING =
+  "WARNING MESSAGE – You are asking non-related questions. You are being monitored, and an alert and notification is going to the ADMIN and to the MANAGEMENT. Ask only NCERT, JEE or NEET study questions.";
 export type AnswerMode = "detailed" | "short" | "guided";
 
 const MODE_INSTRUCTIONS: Record<AnswerMode, string> = {
@@ -55,6 +61,10 @@ const DEADLINE_MS = 90_000; // give up on one answer after this long
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 const SYSTEM_RULES =
+  "SCOPE: Aira is only for NCERT, JEE and NEET study questions — Physics, Chemistry, Biology and Mathematics (school and exam level), " +
+  "and help with a test or its solutions. Set on_topic to true for those, and also for a plain greeting or thanks (just reply briefly and ask for the study question). " +
+  "Set on_topic to false for anything else — other subjects or general knowledge, careers, salaries, word meanings or translation, anime, games, celebrities, personal chat, " +
+  "or questions about people — and then do NOT answer it: give one step saying it is not a study question. " +
   "Never invent a formula, fact, or numeric result you are not sure of — if you are not confident in " +
   "the answer, say so plainly and set confidence to \"low\" rather than presenting a guess as fact. " +
   "If the doubt is only a topic name (e.g. \"periodic table\"), give a short helpful overview of the key " +
@@ -98,6 +108,11 @@ const ANSWER_TOOL = {
             required: ["title", "body"],
           },
         },
+        on_topic: {
+          type: "boolean",
+          description:
+            "true if this is an NCERT / JEE / NEET study question (Physics, Chemistry, Biology, Maths) or a greeting; false for anything else, which must not be answered.",
+        },
         confidence: {
           type: "string",
           enum: ["high", "low"],
@@ -106,7 +121,7 @@ const ANSWER_TOOL = {
         },
         reasoning: { type: "string", description: "One or two sentences on why this confidence level was chosen." },
       },
-      required: ["steps", "confidence", "reasoning"],
+      required: ["steps", "confidence", "reasoning", "on_topic"],
     },
   },
 };
@@ -240,7 +255,8 @@ async function callModel(messages: ChatMessage[]): Promise<GuidedAnswer & { mode
         continue;
       }
       parsed.steps = tidySteps(parsed.steps);
-      return { ...parsed, confidence: parsed.confidence === "high" ? "high" : "low", model };
+      const offTopic = (parsed as any).on_topic === false;
+      return { ...parsed, offTopic, confidence: parsed.confidence === "high" ? "high" : "low", model };
     } catch (e: any) {
       lastErr = `bad reply: ${e?.message || e}`;
     }
@@ -360,7 +376,44 @@ async function answerNow(db: Db, doubtId: string, mode: AnswerMode): Promise<boo
         ? result.steps.map((x, i) => `Step ${i + 1}: ${x.title}\n${x.body}`).join("\n\n")
         : result.steps.map((x) => x.body).join("\n\n");
 
+    // diagrams from the institute's own bank when this question is in it (never fatal)
+    let pictures: any[] = [];
+    if (!result.offTopic) {
+      try {
+        pictures = await bankPictures(db, orgId, boardIds, [doubt.name, String(doubt.content || "")].join(" "));
+      } catch {}
+    }
     const now = Date.now();
+    if (result.offTopic) {
+      // Not a study question: no answer. The student gets the warning, and the
+      // admin an alert (Tests → Doubts → Aira alerts).
+      const lastQ = [...comments].reverse().find((c) => c.userId === doubt.userId);
+      const question = cut(String(lastQ?.content || (doubt.name === doubt.content ? doubt.name : [doubt.name, doubt.content].filter(Boolean).join(" "))), 400);
+      await db.collection("comments").insertOne({
+        _id: new ObjectId(),
+        entityId: doubtId,
+        entityType: "DISCUSSION",
+        content: OFF_TOPIC_WARNING,
+        userId: "ai-tutor",
+        userName: "Aira",
+        recordState: "ACTIVE",
+        timeCreated: now,
+        lastUpdated: now,
+        aiMeta: { model: result.model, mode: "offtopic", confidence: "high", offTopic: true, reasoning: result.reasoning, steps: [{ title: "Not a study question", body: OFF_TOPIC_WARNING }] },
+      } as any);
+      await db.collection("airaalerts").insertOne({
+        _id: new ObjectId(),
+        orgId,
+        userId: doubt.userId,
+        userName: doubt.userName || "",
+        doubtId,
+        question,
+        reason: String(result.reasoning || "").slice(0, 300),
+        at: now,
+      });
+      await doubts.updateOne({ _id: doubt._id }, { $set: { lastUpdated: now, aiState: { state: "idle", at: now } }, $inc: { comments: 1 } });
+      return true;
+    }
     // Not-sure answers are shown with a warning AND still go to the teacher
     // review queue (status pending_review) for a teacher to confirm.
     const pending = result.confidence !== "high";
@@ -382,6 +435,7 @@ async function answerNow(db: Db, doubtId: string, mode: AnswerMode): Promise<boo
         reasoning: result.reasoning,
         groundedOn: chapterName,
         steps: result.steps,
+        ...(pictures.length ? { pictures } : {}),
       },
     } as any);
     await doubts.updateOne(

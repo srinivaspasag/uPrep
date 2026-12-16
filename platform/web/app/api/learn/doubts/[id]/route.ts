@@ -123,6 +123,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
         isAi: a.userId === "ai-tutor",
         isMine: a.userId === session.id,
         steps: a.aiMeta?.steps || null,
+        offTopic: !!a.aiMeta?.offTopic,
+        pictures: a.aiMeta?.pictures || [],
         lowConfidence: a.userId === "ai-tutor" && a.aiMeta?.confidence !== "high",
       })),
     });
