@@ -19,7 +19,27 @@ type Answer = {
   isMine?: boolean;
   steps?: AnswerStep[] | null;
   lowConfidence?: boolean;
+  offTopic?: boolean;
+  pictures?: { url: string; from: "question" | "solution" }[];
 };
+function BankPictures({ pics }: { pics?: Answer["pictures"] }) {
+  if (!pics?.length) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-[#E4E1D6] bg-[#FAF9F5] p-3" data-testid="aira-pictures">
+      <p className="text-xs font-semibold text-[#3E4A63]">Diagrams from the question bank</p>
+      <div className="mt-2 flex flex-wrap gap-3">
+        {pics.map((p, i) => (
+          <figure key={i} className="max-w-full">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.url} alt={p.from === "solution" ? "Solution diagram" : "Question diagram"} className="max-h-64 max-w-full rounded-lg bg-white" />
+            <figcaption className="mt-1 text-[11px] text-[#8890A1]">{p.from === "solution" ? "From the solution" : "From the question"}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 type Doubt = {
   id: string;
   name: string;
@@ -228,6 +248,18 @@ export default function DoubtConversationPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiAnswer?.id, ttsSupported]);
 
+  // Aira refused a non-study question: show the warning pop-up once for that reply.
+  const [warnOpen, setWarnOpen] = useState(false);
+  useEffect(() => {
+    if (!aiAnswer?.offTopic) return;
+    const key = `aira-warned-${aiAnswer.id}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch {}
+    setWarnOpen(true);
+  }, [aiAnswer?.id, aiAnswer?.offTopic]);
+
   async function postAnswer(override?: string) {
     const text = (override ?? reply).trim();
     if (!text) return;
@@ -266,6 +298,21 @@ export default function DoubtConversationPage() {
       ⚠ Aira isn&apos;t fully sure about this — please check with your teacher.
     </div>
   );
+  const warnModal = warnOpen ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" data-testid="aira-warning-modal">
+      <div className="w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-2xl ring-4 ring-red-500/70">
+        <div className="text-4xl">⚠️</div>
+        <h2 className="mt-2 text-lg font-extrabold tracking-wide text-red-700">WARNING MESSAGE</h2>
+        <p className="mt-3 text-sm font-semibold leading-relaxed text-slate-800">
+          You are asking non-related questions. You are being monitored, and an alert and notification is going to the ADMIN and to the MANAGEMENT.
+        </p>
+        <p className="mt-2 text-xs text-slate-500">Ask only NCERT, JEE or NEET study questions.</p>
+        <button onClick={() => setWarnOpen(false)} className="mt-5 rounded-lg bg-red-600 px-5 py-2 text-sm font-semibold text-white hover:bg-red-700">
+          I understand
+        </button>
+      </div>
+    </div>
+  ) : null;
   const thinkingBubble = (
     <div className="mt-5 flex items-start gap-2.5" data-testid="aira-thinking">
       <AiraAvatar />
@@ -298,6 +345,7 @@ export default function DoubtConversationPage() {
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">
           <span className="text-sm font-semibold text-[#16233D]">Aira</span>
           <AnswerText className="mt-1 text-sm leading-relaxed text-[#3E4A63]">{a.steps?.length === 1 ? a.steps[0].body : a.content}</AnswerText>
+          <BankPictures pics={a.pictures} />
           {a.lowConfidence && notSure}
         </div>
       </div>
@@ -326,6 +374,7 @@ export default function DoubtConversationPage() {
 
   return (
     <div className="flex h-full flex-col">
+      {warnModal}
       <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-10">
         <div className="mx-auto max-w-2xl">
           <div className="text-center text-xs text-[#8890A1]">{fullDate(doubt.timeCreated)}</div>
@@ -346,9 +395,11 @@ export default function DoubtConversationPage() {
             <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white p-4 shadow-sm">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-[#16233D]">Aira</span>
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700">
-                  AI · verify with your teacher
-                </span>
+                {!firstAi?.offTopic && (
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700">
+                    AI · verify with your teacher
+                  </span>
+                )}
                 {aiAnswer && ttsSupported && (
                   <button
                     type="button"
@@ -370,6 +421,7 @@ export default function DoubtConversationPage() {
                 firstGuided ? (
                   <div className="mt-2">
                     <GuidedAnswer steps={firstAi.steps!} />
+                    <BankPictures pics={firstAi.pictures} />
                     {recommendedVideo && (
                       <AiraRecommendedVideo
                         item={recommendedVideo}
@@ -379,9 +431,12 @@ export default function DoubtConversationPage() {
                     )}
                   </div>
                 ) : (
+                  <>
                   <AnswerText className="mt-2 text-sm leading-relaxed text-[#3E4A63]">
                     {firstAi.steps?.[0]?.body || firstAi.content}
                   </AnswerText>
+                  <BankPictures pics={firstAi.pictures} />
+                  </>
                 )
               ) : aiStatus === "thinking" ? (
                 <p className="mt-2 text-sm text-[#8890A1]" data-testid="aira-thinking">
@@ -393,6 +448,11 @@ export default function DoubtConversationPage() {
                 failedBox
               )}
               {firstAi?.lowConfidence && notSure}
+              {firstAi?.offTopic && (
+                <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200" data-testid="aira-offtopic-note">
+                  This was not a study question, so Aira did not answer it.
+                </div>
+              )}
               <RelatedContent items={remainingContent} />
             </div>
           </div>
