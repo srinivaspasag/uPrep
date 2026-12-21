@@ -6,6 +6,7 @@ import { sessionFromReq } from "@/lib/server-session";
 import { isStaff } from "@/lib/roles";
 import { examLockResponse } from "@/lib/examLock";
 import { airaThinking, answerWithin, needsAiReply } from "@/lib/aiTutor";
+import { latexToText } from "@/lib/latexToText";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +99,12 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     const orgId = doc.contentSrc?.id || DEFAULT_ORG_ID;
     const relatedContent = await relatedContentFor(db, orgId, boardIds);
 
+    // The Android app shows answers as plain text (no formula drawing), so it gets the
+    // formulas already turned into readable symbols: \frac{1+\sqrt{5}}{2} -> (1+√5)/2.
+    // The website draws formulas itself and gets the text as written.
+    const forApp = /okhttp/i.test(req.headers.get("user-agent") || "");
+    const txt = (t: string) => (forApp ? latexToText(t) : t);
+
     return NextResponse.json({
       relatedContent,
       aiPending: false, // older app versions: not-sure answers are no longer hidden
@@ -105,7 +112,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       doubt: {
         id: String(doc._id),
         name: doc.name || "(untitled doubt)",
-        content: doc.content || "",
+        content: txt(doc.content || ""),
         userId: doc.userId || null,
         userName: doc.userName || "Student",
         subject: doc.subject || null,
@@ -116,13 +123,13 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       },
       answers: (answers as any[]).map((a) => ({
         id: String(a._id),
-        content: a.content || "",
+        content: txt(a.content || ""),
         userId: a.userId || null,
         userName: a.userName || "Member",
         timeCreated: a.timeCreated ?? 0,
         isAi: a.userId === "ai-tutor",
         isMine: a.userId === session.id,
-        steps: a.aiMeta?.steps || null,
+        steps: forApp && Array.isArray(a.aiMeta?.steps) ? a.aiMeta.steps.map((st: any) => ({ ...st, title: txt(String(st?.title || "")), body: txt(String(st?.body || "")) })) : a.aiMeta?.steps || null,
         offTopic: !!a.aiMeta?.offTopic,
         pictures: [], // bank pictures switched off
         lowConfidence: a.userId === "ai-tutor" && a.aiMeta?.confidence !== "high",
