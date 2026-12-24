@@ -10,6 +10,7 @@ import BigTextButton from "@/components/BigTextButton";
 import { ReportAnswers, ReportPerformance, ReportSheet } from "@/components/TestReport";
 import type { TestReport } from "@/lib/testReport";
 import { DEFAULT_RETURN, returnLabel, safeReturnPath } from "@/lib/returnTo";
+import { DEFAULT_ORG_ID } from "@/lib/config";
 
 type Question = {
   id: string;
@@ -108,6 +109,16 @@ export default function TestPage({ params }: { params: { id: string } }) {
   const [instructionsChecked, setInstructionsChecked] = useState(false);
   const [phase, setPhase] = useState<Phase>("landing");
   const [loading, setLoading] = useState(true);
+  // The platform's own logo (Edunora) in the header; the name shows until it loads.
+  const [brand, setBrand] = useState<{ name: string; logoUrl: string } | null>(null);
+  useEffect(() => {
+    fetch(`/api/orgs/by-id?id=${encodeURIComponent(DEFAULT_ORG_ID)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.logoUrl) setBrand({ name: d.name || "Edunora", logoUrl: d.logoUrl });
+      })
+      .catch(() => {});
+  }, []);
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState(0); // seconds
   // When the time runs out (client clock). The countdown is worked out from
@@ -594,10 +605,12 @@ export default function TestPage({ params }: { params: { id: string } }) {
       <header className="bg-white border-b border-slate-200">
         <div className="mx-auto max-w-5xl px-4 h-14 flex items-center justify-between">
           <Link href={returnTo} replace className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold">
-              U
-            </div>
-            <span className="font-semibold text-slate-800">UPrep</span>
+            {brand ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={brand.logoUrl} alt={brand.name} className="h-9 w-auto max-w-[180px] object-contain" />
+            ) : (
+              <span className="font-semibold text-slate-800">Edunora</span>
+            )}
           </Link>
           {phase === "attempt" && (
             <div className="flex items-center gap-3">
