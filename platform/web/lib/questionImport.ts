@@ -56,19 +56,63 @@ export function splitQuestionBlocks(text: string): { num: number; text: string; 
   // from Google Docs) often loses hard line breaks and runs questions
   // together as one paragraph, e.g. "...E of S 21] A vehicle...".
   // "Q12." / "Q.12" / "Q12)" / "Q12" are always question numbers.
+  // Groups: 1 = "Q12." / "Question 12." (prefixed), 2 = bare "12." / "12)",
+  // 3 = "12]", 4 = "(12)" at a line start (only a question marker when the
+  // numbers climb past 4 — otherwise it is an option label, see below).
   const re = parenIsOptionStyle(text)
-    ? /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.]\s+|(?:^|\s)(\d{1,3})\]\s+/gi
-    : /(?:^|\n)\s*Q\.?\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.)]\s+|(?:^|\s)(\d{1,3})\]\s+/gi;
-  let raw = Array.from(text.matchAll(re)).map((m) => ({
-    num: parseInt((m[1] ?? m[2] ?? m[3]) as string, 10),
-    digits: String(m[1] ?? m[2] ?? m[3]),
-    index: m.index ?? 0,
-    length: m[0].length,
-  }));
+    ? /(?:^|\n)\s*(?:Q\.?|Question)\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.]\s+|(?:^|\s)(\d{1,3})\]\s+|(?:^|\n)\s*\((\d{1,3})\)\s+/gi
+    : /(?:^|\n)\s*(?:Q\.?|Question)\s*(\d{1,3})\s*[.):]?\s+|(?:^|\n)\s*(\d{1,3})\s*[.)]\s+|(?:^|\s)(\d{1,3})\]\s+|(?:^|\n)\s*\((\d{1,3})\)\s+/gi;
+  type RawQ = { num: number; digits: string; index: number; length: number; kind: "pfx" | "bare" | "br" | "pp" };
+  let raw: RawQ[] = Array.from(text.matchAll(re)).map((m) => {
+    const kind: RawQ["kind"] = m[1] != null ? "pfx" : m[2] != null ? "bare" : m[3] != null ? "br" : "pp";
+    const d = String(m[1] ?? m[2] ?? m[3] ?? m[4]);
+    return { num: parseInt(d, 10), digits: d, index: m.index ?? 0, length: m[0].length, kind };
+  });
   // Zero-padded paper ("01." … "30.", options "1." … "4."): a plain "1." is an
   // option, not question 1 — only "01." starts a question below 10.
   if (raw.filter((m) => m.digits.length === 2 && m.digits[0] === "0").length >= 3) {
     raw = raw.filter((m) => m.num >= 10 || m.digits.startsWith("0"));
+  }
+  // "(1)" is only a question number when the numbers go past 4 (options are
+  // 1-4); otherwise it is an option label and must not split questions.
+  const ppAll = raw.filter((m) => m.kind === "pp");
+  const ppIsQuestion = ppAll.filter((m) => m.num >= 5).length >= 2;
+  raw = raw.filter((m) => m.kind !== "pp" || ppIsQuestion);
+  // "Q1. …" / "Question 1. …" papers: bare "1." lines are the options.
+  const pfxCount = raw.filter((m) => m.kind === "pfx").length;
+  if (pfxCount >= 3) raw = raw.filter((m) => m.kind === "pfx" || m.kind === "br");
+  // "1] …" questions: "]" is rare in prose, so bare "1." lines are options.
+  else if (raw.filter((m) => m.kind === "br").length >= 3) raw = raw.filter((m) => m.kind === "br" || m.kind === "pfx");
+  // "(1) …" questions: bare "1." lines are options too.
+  else if (ppIsQuestion) raw = raw.filter((m) => m.kind === "pp" || m.kind === "br" || m.kind === "pfx");
+  // Questions and options numbered the SAME way ("1. Question" then "1. a 2. b
+  // 3. c 4. d"): the option runs 1,2,3,4 are removed when what is left counts
+  // 1,2,3… — never when the paper is just questions 1,2,3,4 with no options.
+  {
+    const dropRuns = (kind: RawQ["kind"]) => {
+      const L = raw.filter((m) => m.kind === kind);
+      const keep: RawQ[] = [];
+      const runIdx = new Set<RawQ>();
+      for (let i = 0; i < L.length; ) {
+        if (L[i].num === 1 && L[i + 1]?.num === 2 && L[i + 2]?.num === 3 && L[i + 3]?.num === 4) {
+          for (let k = 0; k < 4; k++) runIdx.add(L[i + k]);
+          i += 4;
+        } else if (L[i].num === 1 && L[i + 1]?.num === 3) {
+          // 2x2 grid: "1. a   2. b" / "3. c   4. d" — only 1. and 3. start lines
+          runIdx.add(L[i]);
+          runIdx.add(L[i + 1]);
+          i += 2;
+        } else {
+          keep.push(L[i]);
+          i++;
+        }
+      }
+      if (runIdx.size >= 8 && keep.length >= 3 && keep[0].num === 1 && keep.every((m, i) => i === 0 || m.num > keep[i - 1].num)) {
+        raw = raw.filter((m) => !runIdx.has(m));
+      }
+    };
+    dropRuns("bare");
+    dropRuns("pp");
   }
   // Section headings, with their position in the text.
   const heads: { index: number; end: number; text: string }[] = [];
@@ -124,6 +168,9 @@ const OPTION_MARKER_SETS: MarkerSet[] = [
   // questions "01." … "30." (found live: DT-65 BOTANY). Last in the list, so
   // a)–d) / 1)–4) papers are unaffected unless this run starts later.
   { markers: ["1.", "2.", "3.", "4."], bare: true },
+  // roman numerals: "(i) (ii) (iii) (iv)" and "i) ii) iii) iv)"
+  { markers: ["(i)", "(ii)", "(iii)", "(iv)"], bare: false },
+  { markers: ["i)", "ii)", "iii)", "iv)"], bare: true },
 ];
 
 // Index of the last occurrence of `marker` starting before `before`.

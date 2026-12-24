@@ -19,6 +19,7 @@ const TOOL_LINKS: ToolLink[] = [
   { label: "Sections & Batches", href: "/cmds/tools/sections" },
   { label: "Schedule a Test", href: "/cmds/tests/schedule" },
   { label: "Test Analytics", href: "/cmds/tests/analytics" },
+  { label: "Key Change Log", href: "/cmds/tests/keylog" },
   { label: "Student Analytics", href: "/cmds/students/analytics" },
   { label: "Performance Analysis", href: "/cmds/performance" },
   { label: "Question Preparation", href: "/cmds/prep" },

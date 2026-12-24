@@ -54,6 +54,7 @@ export async function GET(req: NextRequest) {
         socialMedia: o.socialMedia || {},
         playStoreLink,
         logoUrl: (orgDoc as any)?.logoUrl || "",
+        watermarkUrl: (orgDoc as any)?.watermarkUrl || "",
         slug: (orgDoc as any)?.slug || "",
       },
     });
@@ -120,10 +121,13 @@ export async function POST(req: NextRequest) {
       updateList,
     });
 
-    if (orgIdValid && before?.logoUrl) {
+    if (orgIdValid && (before?.logoUrl || before?.watermarkUrl)) {
       await (await getDb())
         .collection("organizations")
-        .updateOne({ _id: new ObjectId(orgId) }, { $set: { logoUrl: before.logoUrl } });
+        .updateOne(
+          { _id: new ObjectId(orgId) },
+          { $set: { ...(before.logoUrl ? { logoUrl: before.logoUrl } : {}), ...(before.watermarkUrl ? { watermarkUrl: before.watermarkUrl } : {}) } }
+        );
     }
     return NextResponse.json({ ok: true });
   } catch (e: any) {

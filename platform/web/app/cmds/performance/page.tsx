@@ -103,6 +103,14 @@ export default function PerformancePage() {
     if (!data) return;
     const ExcelJS: any = (await import("exceljs")).default;
     const wb = new ExcelJS.Workbook();
+    const { loadLogo, excelBanner } = await import("@/lib/resultSheetExport");
+    const orgInfo = await fetch("/api/orgs/mine").then((r) => r.json()).catch(() => ({}));
+    const logo = await loadLogo(orgInfo?.logoUrl || "");
+    const sheet = (name: string) => {
+      const w = wb.addWorksheet(name);
+      excelBanner(wb, w, logo);
+      return w;
+    };
     const head = (ws: any, cols: string[]) => {
       ws.addRow(cols).eachCell((c: any) => {
         c.font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -112,7 +120,7 @@ export default function PerformancePage() {
     const title = `Performance — ${data.period.label}`;
     const sRow = (s: Student) => [s.rank, s.name, s.memberId, catLabel(s.category), s.testsTaken, s.avgPercent, s.best, s.cutoff, s.margin, s.status === "ABOVE" ? "Above cut-off" : "Below cut-off"];
     const sCols = ["Rank", "Name", "Roll No.", "Category", "Tests taken", "Average %", "Best %", "Cut-off %", "Margin", "Standing"];
-    const sum = wb.addWorksheet("Summary");
+    const sum = sheet("Summary");
     sum.addRow([title]).font = { bold: true, size: 13 };
     sum.addRow([]);
     for (const [k, v] of [
@@ -135,12 +143,12 @@ export default function PerformancePage() {
       ["Bottom 20", bottom20],
       ["All students", all],
     ] as const) {
-      const ws = wb.addWorksheet(name);
+      const ws = sheet(name);
       head(ws, sCols);
       rows.forEach((s) => ws.addRow(sRow(s)));
       ws.columns.forEach((c: any, i: number) => (c.width = i === 1 ? 28 : 13));
     }
-    const ab = wb.addWorksheet("Did not appear");
+    const ab = sheet("Did not appear");
     head(ab, ["Name", "Roll No.", "Category"]);
     data.absent.forEach((s) => ab.addRow([s.name, s.memberId, catLabel(s.category)]));
     sum.columns.forEach((c: any, i: number) => (c.width = i === 1 ? 34 : 16));

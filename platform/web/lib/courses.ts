@@ -1,4 +1,5 @@
 import type { Db } from "mongodb";
+import { cached, CACHE_MS } from "@/lib/ttlCache";
 
 // Course model for the new stack: a "course" is a top-level content folder
 // (parentId null) in an org's library — e.g. "Physics XI". Enrolling a student
@@ -140,12 +141,14 @@ export async function loadOrgCourseLinks(db: Db, orgId: string): Promise<Map<str
 // Loads ACTIVE folders across several owner orgs at once — needed when a course
 // is granted to an org by another (provider) org, so its subtree lives under a
 // different contentSrc.id than the viewing org.
-export async function loadFoldersForOrgs(
-  db: Db,
-  orgIds: string[]
-): Promise<FolderNode[]> {
-  const uniq = Array.from(new Set(orgIds.filter(Boolean)));
-  if (uniq.length === 0) return [];
+export function loadFoldersForOrgs(db: Db, orgIds: string[]): Promise<FolderNode[]> {
+  const uniq = Array.from(new Set(orgIds.filter(Boolean))).sort();
+  if (uniq.length === 0) return Promise.resolve([]);
+  // Same folder tree for every student of these orgs — load it once per CACHE_MS.
+  return cached(`folders:${uniq.join(",")}`, CACHE_MS, () => loadFoldersForOrgsUncached(db, uniq));
+}
+
+async function loadFoldersForOrgsUncached(db: Db, uniq: string[]): Promise<FolderNode[]> {
   const docs = await db
     .collection("folders")
     .find({ "contentSrc.id": { $in: uniq }, recordState: "ACTIVE" } as any)

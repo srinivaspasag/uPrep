@@ -1,5 +1,6 @@
 "use client";
 
+import PrintWatermark from "@/components/PrintWatermark";
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import MathText from "@/components/MathText";
@@ -120,6 +121,7 @@ function PaperInner({ id }: { id: string }) {
   const btn = "rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50";
   return (
     <div className="mx-auto max-w-3xl bg-white p-10 text-slate-800 print:max-w-none print:p-0">
+      <PrintWatermark src={paper.org.watermarkUrl || paper.org.logoUrl} />
       <div className="mb-6 space-y-3 print:hidden" data-testid="paper-controls">
         <div className="flex flex-wrap gap-2 text-sm">
           {MODES.map((x) => (

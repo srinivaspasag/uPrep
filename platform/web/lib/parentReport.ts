@@ -3,7 +3,7 @@
 // /api/cmds/tests/analytics/student. One report model, three renderers, so
 // the three files always say the same thing. Libraries load on click.
 
-import { loadLogo, save } from "@/lib/resultSheetExport";
+import { loadLogo, save, makeWatermark, stampWatermark } from "@/lib/resultSheetExport";
 
 export type ReportSubject = { name: string; score: number; totalMarks: number; correct: number; wrong: number; left: number; rank: number | null };
 export type ReportTest = {
@@ -25,7 +25,7 @@ export type ReportTest = {
 };
 export type ReportData = {
   student: { name: string; memberId: string; batch: string };
-  org: { name: string; logoUrl: string };
+  org: { name: string; logoUrl: string; watermarkUrl?: string };
   tests: ReportTest[];
 };
 
@@ -33,6 +33,7 @@ type Table = { title: string; head: string[]; rows: (string | number)[][] };
 type Report = {
   orgName: string;
   logoUrl: string;
+  watermarkUrl?: string;
   title: string;
   info: [string, string][];
   summary: [string, string][];
@@ -65,6 +66,7 @@ function testReport(d: ReportData): Report {
   return {
     orgName: d.org.name,
     logoUrl: d.org.logoUrl,
+    watermarkUrl: d.org.watermarkUrl,
     title: "Test Report",
     info: [
       ["Student", d.student.name],
@@ -124,6 +126,7 @@ function progressReport(d: ReportData): Report {
   return {
     orgName: d.org.name,
     logoUrl: d.org.logoUrl,
+    watermarkUrl: d.org.watermarkUrl,
     title: "Student Progress Report",
     info: [
       ["Student", d.student.name],
@@ -167,6 +170,8 @@ async function toPdf(r: Report) {
   const W = doc.internal.pageSize.getWidth();
   let y = 40;
   const logo = await loadLogo(r.logoUrl);
+  const wm = await makeWatermark(r.watermarkUrl, logo, r.orgName);
+  stampWatermark(doc, wm, 130); // below the logo / title block
   if (logo) {
     const h = 44,
       w = Math.min(160, (logo.w / logo.h) * h);
@@ -185,6 +190,7 @@ async function toPdf(r: Report) {
   doc.setTextColor(0, 0, 0);
   y += 14;
   autoTable(doc, {
+    willDrawPage: () => stampWatermark(doc, wm, 40),
     startY: y,
     body: r.info,
     theme: "plain",
@@ -194,12 +200,13 @@ async function toPdf(r: Report) {
   });
   y = (doc as any).lastAutoTable.finalY + 8;
   autoTable(doc, {
+    willDrawPage: () => stampWatermark(doc, wm, 40),
     startY: y,
     head: [["Summary", ""]],
     body: r.summary,
     theme: "grid",
     headStyles: { fillColor: [31, 78, 121] },
-    styles: { fontSize: 10, cellPadding: 4 },
+    styles: { fontSize: 10, cellPadding: 4, fillColor: false as any },
     columnStyles: { 0: { fontStyle: "bold", cellWidth: 140 } },
     margin: { left: 40, right: 40 },
   });
@@ -209,12 +216,13 @@ async function toPdf(r: Report) {
     doc.setFontSize(11);
     doc.text(t.title, 40, y);
     autoTable(doc, {
+    willDrawPage: () => stampWatermark(doc, wm, 40),
       startY: y + 6,
       head: [t.head],
       body: t.rows,
       theme: "grid",
       headStyles: { fillColor: [31, 78, 121], fontSize: 9 },
-      styles: { fontSize: 9, cellPadding: 3 },
+      styles: { fontSize: 9, cellPadding: 3, fillColor: false as any },
       margin: { left: 40, right: 40 },
     });
   }
@@ -233,6 +241,13 @@ async function toExcel(r: Report) {
   const bold = { bold: true };
   const head = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E79" } };
   let row = 1;
+  const logo = await loadLogo(r.logoUrl);
+  if (logo) {
+    const h = 60;
+    ws.addImage(wb.addImage({ base64: logo.dataUrl, extension: "png" }), { tl: { col: 0, row: 0.1 }, ext: { width: Math.round((logo.w / logo.h) * h), height: h } });
+    ws.getRow(1).height = 48;
+    row = 3;
+  }
   if (r.orgName) {
     ws.getCell(row, 1).value = r.orgName;
     ws.getCell(row, 1).font = { bold: true, size: 14 };

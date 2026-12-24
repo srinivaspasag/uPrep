@@ -492,12 +492,13 @@ export async function testAnalytics(db: any, orgId: string, testId: string, stud
 
     // Header of the downloadable result sheet: institute name + logo, and
     // the batch = program(s) of the sections the test is assigned to.
-    const report = { orgName: "", logoUrl: "", batch: "" };
+    const report = { orgName: "", logoUrl: "", watermarkUrl: "", batch: "" };
     try {
       if (ObjectId.isValid(orgId)) {
-        const org: any = await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1 } });
+        const org: any = await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1, watermarkUrl: 1 } });
         report.orgName = org?.name || "";
         report.logoUrl = org?.logoUrl || "";
+        report.watermarkUrl = org?.watermarkUrl || "";
       }
       const secIds: string[] = Array.from(new Set([...(testDoc?.visibleSectionIds || []), ...(testDoc?.sectionIds || [])].map(String)));
       const secOids = secIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));

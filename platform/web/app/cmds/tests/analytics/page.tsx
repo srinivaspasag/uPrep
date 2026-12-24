@@ -1,5 +1,6 @@
 "use client";
 
+import PrintWatermark from "@/components/PrintWatermark";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import CmdsShell from "@/components/CmdsShell";
 import { getSession } from "@/lib/session";
@@ -100,6 +101,7 @@ type Detail = {
     totalQuestions: number;
     orgName?: string;
     logoUrl?: string;
+    watermarkUrl?: string;
     batch?: string;
   };
   overall: Overall;
@@ -158,6 +160,7 @@ export default function TestAnalyticsPage() {
       totalMarks: detail.test.totalMarks,
       orgName: detail.test.orgName || "",
       logoUrl: detail.test.logoUrl || "",
+      watermarkUrl: detail.test.watermarkUrl || "",
       batch: detail.test.batch || "",
       subjects: detail.subjects.map((x) => ({ name: x.name, totalMarks: x.totalMarks })),
       rows: detail.resultSheet.filter((r) => r.percent >= lo && r.percent <= hi),
@@ -1448,6 +1451,11 @@ function fmtDateTime(ms: number): string {
 function PrintableResultSheet({ detail }: { detail: Detail }) {
   return (
     <div id="printable-result-sheet" className="hidden print:block" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
+      <PrintWatermark src={detail.test.watermarkUrl || detail.test.logoUrl} />
+      {detail.test.logoUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={detail.test.logoUrl} alt="" className="mx-auto mb-2 max-h-16 object-contain" />
+      )}
       <h1 className="text-center text-lg font-bold text-slate-900">{detail.test.name}</h1>
       <div className="mt-2 text-center text-xs text-slate-700">
         <p>

@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
       ? await db.collection("orgprograms").find({ _id: { $in: programIds.map((id) => new ObjectId(id)) } }).project({ name: 1 }).toArray()
       : [];
     const org: any = ObjectId.isValid(orgId)
-      ? await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1 } })
+      ? await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1, watermarkUrl: 1 } })
       : null;
 
     return NextResponse.json({
@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
         memberId: m.memberId || "",
         batch: progs.map((p) => p.name).filter(Boolean).join(", "),
       },
-      org: { name: org?.name || "", logoUrl: org?.logoUrl || "" },
+      org: { name: org?.name || "", logoUrl: org?.logoUrl || "", watermarkUrl: org?.watermarkUrl || "" },
       tests,
     });
   } catch (e: any) {

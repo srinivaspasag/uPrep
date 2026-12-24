@@ -1,6 +1,7 @@
 import type { Db } from "mongodb";
 import { ObjectId } from "mongodb";
 import { loadOrgFolders, loadOrgCourseLinks, topLevelCourses } from "@/lib/courses";
+import { cached, CACHE_MS } from "@/lib/ttlCache";
 
 // Cross-org course sharing — the new-stack analogue of the legacy
 // `granteeorgprograms` collection (GranteeOrgProgram: provider → subscriber →
@@ -69,7 +70,12 @@ export type CatalogCourse = {
 // The full course catalog available to an org: its OWN top-level courses plus
 // any courses granted to it by other orgs. Used both by the org admin (to pick
 // what to assign) and by the enrollment/access checks.
-export async function resolveCourseCatalog(
+export function resolveCourseCatalog(db: Db, orgId: string): Promise<CatalogCourse[]> {
+  // Same for every student of the org, so work it out once per CACHE_MS.
+  return cached(`catalog:${orgId}`, CACHE_MS, () => resolveCourseCatalogUncached(db, orgId));
+}
+
+async function resolveCourseCatalogUncached(
   db: Db,
   orgId: string
 ): Promise<CatalogCourse[]> {
