@@ -1,6 +1,9 @@
 "use client";
 
 import katex from "katex";
+import "katex/contrib/mhchem";
+import { cleanChars, repairMath } from "@/lib/mathRepair";
+import { latexToText } from "@/lib/latexToText";
 import { useMemo } from "react";
 
 // Renders text containing LaTeX. Supports both delimiter conventions found in
@@ -27,6 +30,27 @@ function imageHtml(token: string): string | null {
   return `<img src="${m[2]}" alt="${alt}" loading="lazy" style="display:block;max-width:100%;height:auto;margin:6px 0" />`;
 }
 
+// HTML codes that sometimes come in with imported or pasted questions (18&deg;C,
+// a&nbsp;b, 5 &times; 3). The page shows plain text as typed, so decode the common
+// ones to the real character first. Anything unknown is left exactly as it is.
+const ENTITIES: Record<string, string> = {
+  deg: "°", nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", times: "×", divide: "÷", plusmn: "±", minus: "−",
+  micro: "µ", middot: "·", bull: "•", hellip: "…", ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ", epsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", Theta: "Θ", iota: "ι", kappa: "κ", lambda: "λ", Lambda: "Λ",
+  mu: "μ", nu: "ν", xi: "ξ", pi: "π", Pi: "Π", rho: "ρ", sigma: "σ", Sigma: "Σ", tau: "τ", phi: "φ", Phi: "Φ", chi: "χ", psi: "ψ", Psi: "Ψ", omega: "ω", Omega: "Ω",
+  le: "≤", ge: "≥", ne: "≠", asymp: "≈", rarr: "→", larr: "←", harr: "↔", infin: "∞", sup2: "²", sup3: "³", frac12: "½", frac14: "¼",
+};
+function decodeEntities(s: string): string {
+  if (!s || s.indexOf("&") < 0) return s;
+  return s.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,7});/g, (m, name: string) => {
+    if (name[0] === "#") {
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+    }
+    return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : m;
+  });
+}
+
 function renderToHtml(input: string): string {
   if (!input) return "";
   if (input.includes("![")) {
@@ -40,6 +64,7 @@ function renderToHtml(input: string): string {
 
 function renderMath(input: string): string {
   if (!input) return "";
+  input = cleanChars(input);
   const escapeHtml = (s: string) =>
     s
       .replace(/&/g, "&amp;")
@@ -67,12 +92,13 @@ function renderMath(input: string): string {
 
     if (tex !== null) {
       try {
-        out.push(katex.renderToString(tex, { displayMode, throwOnError: false }));
+        out.push(katex.renderToString(repairMath(decodeEntities(tex)), { displayMode, throwOnError: true }));
       } catch {
-        out.push(escapeHtml(part));
+        out.push(escapeHtml(decodeEntities(part)));
       }
     } else {
-      out.push(escapeHtml(part));
+      // LaTeX typed outside $...$ (\\section*{..}, \\quad, \\begin{aligned}): readable symbols, not code
+      out.push(escapeHtml(/\\[a-zA-Z]{2,}/.test(part) ? latexToText(decodeEntities(part)) : decodeEntities(part)));
     }
   }
   return out.join("");

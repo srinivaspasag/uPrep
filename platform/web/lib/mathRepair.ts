@@ -53,6 +53,9 @@ export function repairMath(tex: string): string {
       })
       .join("")
   );
+  // a unicode subscript/superscript right after _ or ^ (r_₂, x^²) is the script itself: no second _ or ^
+  s = s.replace(/_([₀-₉₊₋]+)/g, (_m, x: string) => `_{${Array.from(x).map((c) => SUB[c]).join("")}}`);
+  s = s.replace(/\^([⁰-⁹⁺⁻]+)/g, (_m, x: string) => `^{${Array.from(x).map((c) => SUP[c]).join("")}}`);
   s = s.replace(/[₀-₉₊₋]+/g, (m) => `_{${Array.from(m).map((c) => SUB[c]).join("")}}`);
   s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g, (m) => `^{${Array.from(m).map((c) => SUP[c]).join("")}}`);
   s = s.replace(/[′ʹ]/g, "'");
