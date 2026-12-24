@@ -18,7 +18,7 @@ export type PaperQuestion = {
 };
 export type Paper = {
   test: { id: string; name: string; code: string; category: string; durationMin: number; totalMarks: number; totalQuestions: number };
-  org: { name: string; logoUrl: string };
+  org: { name: string; logoUrl: string; watermarkUrl?: string };
   sections: { name: string; questions: PaperQuestion[] }[];
 };
 
@@ -62,7 +62,7 @@ export async function loadPaper(db: any, testId: string): Promise<Paper | null> 
   }));
 
   const orgId = t.contentSrc?.id || t.orgId || "";
-  const org: any = ObjectId.isValid(orgId) ? await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1 } }) : null;
+  const org: any = ObjectId.isValid(orgId) ? await db.collection("organizations").findOne({ _id: new ObjectId(orgId) }, { projection: { name: 1, logoUrl: 1, watermarkUrl: 1 } }) : null;
   return {
     test: {
       id: String(t._id),
@@ -73,7 +73,7 @@ export async function loadPaper(db: any, testId: string): Promise<Paper | null> 
       totalMarks: Number(t.totalMarks) || sections.reduce((s: number, x: any) => s + x.questions.reduce((a: number, q: PaperQuestion) => a + q.positive, 0), 0),
       totalQuestions: n,
     },
-    org: { name: org?.name || "", logoUrl: org?.logoUrl || "" },
+    org: { name: org?.name || "", logoUrl: org?.logoUrl || "", watermarkUrl: org?.watermarkUrl || "" },
     sections,
   };
 }

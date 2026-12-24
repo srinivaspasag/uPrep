@@ -13,6 +13,27 @@ type Plan = { id: string; name: string; category: string; dueDate: string; testD
 const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 const fmtDate = (d: string) => (d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—");
 
+// A faculty member as a round badge with their initials, like the institute's test list:
+// a red number = questions still pending, a green tick = all their questions are in.
+const AVATAR_COLORS = ["bg-indigo-500", "bg-fuchsia-500", "bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-violet-500"];
+function initials(name: string) {
+  const w = name.replace(/\b(Dr|Prof|Mr|Ms|Mrs)\.?\s/gi, "").trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] || "?") + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+}
+function Avatar({ name, pending, title }: { name: string; pending: number; title: string }) {
+  const color = AVATAR_COLORS[Array.from(name).reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
+  return (
+    <span className="relative inline-flex" title={title} data-testid="faculty-avatar">
+      <span className={`flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ${color}`}>{initials(name)}</span>
+      {pending > 0 ? (
+        <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white ring-2 ring-white">{pending}</span>
+      ) : (
+        <span className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-[9px] font-bold text-white ring-2 ring-white">✓</span>
+      )}
+    </span>
+  );
+}
+
 export default function QuestionPrepPage() {
   const [data, setData] = useState<{ me: string; isAdmin: boolean; plans: Plan[]; staff: Staff[] } | null>(null);
   const [err, setErr] = useState("");
@@ -113,7 +134,10 @@ export default function QuestionPrepPage() {
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="faculty-cards">
             {byFaculty.map((f) => (
               <div key={f.name} className="rounded-xl bg-white p-4 ring-1 ring-black/5">
-                <div className="font-medium text-slate-700">{f.name}</div>
+                <div className="flex items-center gap-2 font-medium text-slate-700">
+                  <Avatar name={f.name} pending={f.target - f.done} title={`${f.name}: ${f.target - f.done} pending`} />
+                  {f.name}
+                </div>
                 <div className="mt-1 text-sm text-slate-500">
                   {f.done} of {f.target} done · <span className={f.target - f.done ? "font-medium text-amber-700" : "text-green-700"}>{f.target - f.done} pending</span>
                 </div>
@@ -160,6 +184,11 @@ export default function QuestionPrepPage() {
                             <Link href={`/cmds/prep/${plan.id}`} className="font-medium text-blue-700 hover:underline">
                               {plan.name}
                             </Link>
+                            <div className="mt-1.5 flex items-center gap-2" data-testid="plan-avatars">
+                              {plan.parts.map((x) => (
+                                <Avatar key={x.id} name={x.facultyName} pending={x.pending} title={`${x.facultyName} · ${x.subject} · ${x.pending ? x.pending + " pending" : "all done"}`} />
+                              ))}
+                            </div>
                             <div className="mt-0.5 text-xs">
                               {plan.testId ? (
                                 <span className="text-slate-500">Test created</span>
@@ -176,7 +205,7 @@ export default function QuestionPrepPage() {
                       </td>
                       <td className="px-4 py-2 align-top text-slate-600">{first ? (plan.testDate ? `${fmtDate(plan.testDate)}${plan.testTime ? " " + plan.testTime : ""}` : <span className="text-slate-300">not set</span>) : ""}</td>
                       <td className={`px-4 py-2 align-top ${late ? "font-medium text-red-600" : "text-slate-600"}`}>{first || late ? fmtDate(plan.dueDate) : ""}</td>
-                      <td className="px-4 py-2">{part.facultyName}{part.facultyId === data.me ? " (you)" : ""}</td>
+                      <td className="px-4 py-2"><span className="flex items-center gap-2"><Avatar name={part.facultyName} pending={part.pending} title={`${part.facultyName} · ${part.pending ? part.pending + " pending" : "all done"}`} />{part.facultyName}{part.facultyId === data.me ? " (you)" : ""}</span></td>
                       <td className="px-4 py-2">{part.subject}</td>
                       <td className="px-4 py-2 text-right">{part.target}</td>
                       <td className="px-4 py-2 text-right">{part.done}</td>

@@ -16,6 +16,7 @@ type Org = {
   doubtsForumMode: string;
   socialMedia: Record<string, string>;
   logoUrl: string;
+  watermarkUrl?: string;
   playStoreLink: string;
   slug: string;
 };
@@ -48,6 +49,28 @@ export default function OrganizationInfoPage() {
   }
   function setSocial(k: string, v: string) {
     setOrg((o) => (o ? { ...o, socialMedia: { ...o.socialMedia, [k]: v } } : o));
+  }
+
+  const [wmUploading, setWmUploading] = useState(false);
+  async function onWatermarkFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setLogoError("");
+    setWmUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("kind", "watermark");
+      const res = await fetch("/api/cmds/tools/organization/logo", { method: "POST", body: fd });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.url) set("watermarkUrl", d.url);
+      else setLogoError(d.error || "Upload failed.");
+    } catch {
+      setLogoError("Upload failed.");
+    } finally {
+      setWmUploading(false);
+    }
   }
 
   async function onLogoFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -159,6 +182,22 @@ export default function OrganizationInfoPage() {
                 </label>
               </div>
               {logoError && <p className="mt-1 text-xs text-red-600">{logoError}</p>}
+            </Row>
+            <Row label="Report watermark">
+              <div className="flex items-center gap-4">
+                {org.watermarkUrl ? (
+                  <img src={org.watermarkUrl} alt="Watermark" className="h-16 w-16 rounded border border-slate-200 object-contain bg-white" />
+                ) : (
+                  <div className="flex h-16 w-16 items-center justify-center rounded border border-dashed border-slate-300 text-center text-[10px] text-slate-400">
+                    Uses logo
+                  </div>
+                )}
+                <label className="cursor-pointer rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+                  {wmUploading ? "Uploading…" : "Upload watermark"}
+                  <input type="file" accept="image/*" className="hidden" onChange={onWatermarkFile} disabled={wmUploading} />
+                </label>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">Shown faintly (18%, 70% of the page) behind PDF reports only. If empty, the logo is used.</p>
             </Row>
             <Row label="Your Own Login URL">
               <div className="flex items-center gap-2">

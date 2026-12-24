@@ -4,6 +4,7 @@ import { getDb } from "@/lib/mongo";
 import { sessionFromReq } from "@/lib/server-session";
 import { isStaff } from "@/lib/roles";
 import { regradeQuestion } from "@/lib/regrade";
+import { logKeyChange } from "@/lib/keyLog";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -28,11 +29,23 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (!test) return NextResponse.json({ error: "Test not found" }, { status: 404 });
     const inTest = (test.metadata || []).some((m: any) => (m?.qIds || []).map(String).includes(qId));
     if (!inTest) return NextResponse.json({ error: "That question is not in this test" }, { status: 400 });
+    const wasOn = (test.graceQIds || []).map(String).includes(qId);
     await db.collection("tests").updateOne(
       { _id: test._id },
       on ? { $addToSet: { graceQIds: qId } } : { $pull: { graceQIds: qId } as any }
     );
     const r = await regradeQuestion(db, qId);
+    try {
+      if (wasOn === on) throw new Error("no change — nothing to log");
+      const qd: any = await db.collection("questions").findOne({ _id: new ObjectId(qId) }, { projection: { type: 1 } });
+      await logKeyChange(db, {
+        orgId: session.orgId, qId, qType: String(qd?.type || "SCQ"), source: "grace", graceOn: on, oldKey: null, newKey: null,
+        by: session.id, byName: `${session.firstName || ""} ${session.lastName || ""}`.trim() || session.memberId || "Staff",
+        changed: r.changed, students: r.students, onlyTestId: params.id,
+      });
+    } catch {
+      /* the log must never block grace marks */
+    }
     const fresh: any = await db.collection("tests").findOne({ _id: test._id }, { projection: { graceQIds: 1 } });
     return NextResponse.json({ ok: true, graceQIds: fresh?.graceQIds || [], changed: r.changed, students: r.students });
   } catch (e: any) {

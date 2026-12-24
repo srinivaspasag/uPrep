@@ -66,6 +66,14 @@ export default function PeoplePage() {
 
   useEffect(() => {
     setSessionState(getSession());
+    // The tab's stored login is empty in a new tab / window, which used to hide Edit and
+    // Deactivate. Ask the server who is signed in (the same check the rest of the console uses).
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.result) setSessionState(d.result);
+      })
+      .catch(() => {});
     fetch("/api/cmds/tools/academic")
       .then((r) => r.json())
       .then((d) => {
@@ -139,10 +147,10 @@ export default function PeoplePage() {
 
   return (
     <CmdsShell>
-      <div className="mx-auto max-w-[1000px] px-8 py-6">
-        <div className="flex items-center justify-between">
+      <div className="mx-auto max-w-[1280px] px-4 py-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-light text-slate-700">People Management</h1>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
               <button
                 onClick={() => setEmailOpen(true)}
@@ -268,21 +276,21 @@ export default function PeoplePage() {
         </div>
 
         {/* Table */}
-        <div className="mt-4 overflow-hidden rounded border border-slate-200">
-          <table className="w-full text-sm">
-            <thead>
+        <div className="mt-4 overflow-x-auto rounded border border-slate-200">
+          <table className="w-full text-sm max-[799px]:block">
+            <thead className="max-[799px]:hidden">
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-2 font-medium">Name</th>
-                <th className="px-4 py-2 font-medium">Institute ID</th>
-                <th className="px-4 py-2 font-medium">Email</th>
-                <th className="px-4 py-2 font-medium">Contact</th>
-                {profile === "STUDENT" && <th className="px-4 py-2 font-medium">Category</th>}
-                <th className="px-4 py-2 font-medium">Role</th>
-                <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Actions</th>
+                <th className="px-3 py-2 font-medium">Name</th>
+                <th className="px-3 py-2 font-medium">Institute ID</th>
+                <th className="px-3 py-2 font-medium">Email</th>
+                <th className="hidden px-3 py-2 font-medium min-[1200px]:table-cell">Contact</th>
+                {profile === "STUDENT" && <th className="hidden px-3 py-2 font-medium min-[1200px]:table-cell">Category</th>}
+                <th className="hidden px-3 py-2 font-medium min-[900px]:table-cell">Role</th>
+                <th className="px-3 py-2 font-medium">Status</th>
+                <th className="px-3 py-2 font-medium">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-[799px]:block">
               {loading ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
@@ -302,37 +310,44 @@ export default function PeoplePage() {
                 </tr>
               ) : (
                 members.map((m) => (
-                  <tr key={m.id} className="border-b border-slate-100 hover:bg-slate-50">
-                    <td className="px-4 py-3">
+                  <tr key={m.id} className="border-b border-slate-100 hover:bg-slate-50 max-[799px]:block max-[799px]:px-3 max-[799px]:py-3">
+                    <td className="px-3 py-3 max-[799px]:block max-[799px]:px-0 max-[799px]:py-0.5">
                       <div className="flex items-center gap-2">
                         <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
                           {(m.firstName || "?").charAt(0).toUpperCase()}
                         </span>
-                        {m.firstName} {m.lastName}
+                        <span>
+                          {m.firstName} {m.lastName}
+                          {/* Contact and Category have their own columns on wide windows; on narrower ones they sit under the name */}
+                          <span className="block text-xs text-slate-500 min-[1200px]:hidden">
+                            {m.contactNumber || "—"}
+                            {profile === "STUDENT" && m.category ? ` · ${CATEGORY_LABEL[m.category] || m.category}` : ""}
+                          </span>
+                        </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-slate-500">{m.memberId}</td>
-                    <td className="px-4 py-3 text-slate-500">{m.email || "—"}</td>
-                    <td className="px-4 py-3 text-slate-500">{m.contactNumber || "—"}</td>
+                    <td className="px-3 py-3 text-slate-500 max-[799px]:block max-[799px]:px-0 max-[799px]:py-0.5">{m.memberId}</td>
+                    <td className="max-w-[150px] break-all px-3 py-3 text-slate-500 min-[900px]:max-w-[220px] min-[900px]:break-words max-[799px]:block max-[799px]:max-w-none max-[799px]:px-0 max-[799px]:py-0.5">{m.email || "—"}</td>
+                    <td className="hidden px-3 py-3 text-slate-500 min-[1200px]:table-cell">{m.contactNumber || "—"}</td>
                     {profile === "STUDENT" && (
-                      <td className="px-4 py-3 text-slate-500">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
+                      <td className="hidden px-3 py-3 text-slate-500 min-[1200px]:table-cell">{m.category ? CATEGORY_LABEL[m.category] || m.category : "—"}</td>
                     )}
-                    <td className="px-4 py-3">
+                    <td className="hidden px-3 py-3 min-[900px]:table-cell">
                       <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-600">
                         {m.profile}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3 max-[799px]:block max-[799px]:px-0 max-[799px]:py-0.5">
                       <span className="text-emerald-600">● {m.status}</span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex gap-2 text-xs">
+                    <td className="px-3 py-3 max-[799px]:block max-[799px]:px-0 max-[799px]:pb-0 max-[799px]:pt-2" data-testid="actions-cell">
+                      <div className="flex w-[230px] flex-wrap items-center gap-1.5 text-sm max-[799px]:w-full min-[1200px]:w-auto min-[1200px]:flex-nowrap min-[1200px]:whitespace-nowrap">
                         {/* Teachers: view only, plus helping students
                             (reset password / Login as) — lib/roles */}
                         {isAdmin && (
                           <button
                             onClick={() => setEditing(m)}
-                            className="text-blue-600 hover:underline"
+                            className="rounded border border-blue-300 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-50"
                           >
                             Edit
                           </button>
@@ -340,7 +355,7 @@ export default function PeoplePage() {
                         {(isAdmin || isStudentProfile(m.profile)) && (
                           <button
                             onClick={() => setResetting(m)}
-                            className="text-amber-600 hover:underline"
+                            className="rounded border border-amber-300 px-2.5 py-1 font-medium text-amber-700 hover:bg-amber-50"
                           >
                             Reset password
                           </button>
@@ -348,7 +363,7 @@ export default function PeoplePage() {
                         {(isAdmin || isStudentProfile(m.profile)) && (
                           <button
                             onClick={() => impersonate(m)}
-                            className="text-purple-600 hover:underline"
+                            className="rounded bg-purple-600 px-3 py-1 font-semibold text-white shadow-sm hover:bg-purple-700"
                           >
                             Login as
                           </button>
@@ -356,7 +371,7 @@ export default function PeoplePage() {
                         {isAdmin && (
                           <button
                             onClick={() => deactivate(m)}
-                            className="text-red-500 hover:underline"
+                            className="rounded border border-red-300 px-2.5 py-1 font-medium text-red-600 hover:bg-red-50"
                           >
                             Deactivate
                           </button>

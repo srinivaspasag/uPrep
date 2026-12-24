@@ -6,6 +6,7 @@ import { sessionFromReq } from "@/lib/server-session";
 import { canManageContent } from "@/lib/roles";
 import { normalizeDifficulty } from "@/lib/difficulty";
 import { regradeQuestion } from "@/lib/regrade";
+import { keyChanged, logKeyChange } from "@/lib/keyLog";
 
 export const dynamic = "force-dynamic";
 
@@ -189,6 +190,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (existing.published) {
       const needsAnswer = type !== "SUBJECTIVE";
       const hexId = oid.toHexString();
+      const oldAns: any = await db.collection("answers").findOne({ qId: hexId });
+      const oldKey: string[] = (oldAns?.answer || []).map(String);
       await db.collection("answers").deleteMany({ qId: hexId });
       let ansId: ObjectId | null = null;
       if (needsAnswer && answer.length > 0) {
@@ -225,6 +228,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // Runs on every save, so saving again also fixes answers marked
       // against an earlier key.
       regraded = await regradeQuestion(db, hexId);
+      // Key change log: only when the key itself changed (not for a text-only edit)
+      if (needsAnswer && keyChanged(oldKey, answer)) {
+        try {
+          await logKeyChange(db, {
+            orgId: session!.orgId,
+            qId: hexId,
+            qType: type,
+            source: "edit",
+            oldKey,
+            newKey: answer,
+            by: session!.id,
+            byName: `${session!.firstName || ""} ${session!.lastName || ""}`.trim() || session!.memberId || "Staff",
+            changed: regraded.changed,
+            students: regraded.students,
+          });
+        } catch {
+          /* the log must never block saving the question */
+        }
+      }
     }
 
     return NextResponse.json({ ok: true, regraded });

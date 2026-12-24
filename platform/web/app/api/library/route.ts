@@ -7,6 +7,8 @@ import { loadFoldersForOrgs } from "@/lib/courses";
 import { resolveCourseCatalog, catalogOwnerOrgs } from "@/lib/grants";
 import { resolveStudentEnrollment, accessibleFolderIds } from "@/lib/enrollment";
 import { loadPlacedContent, placedGrantFor } from "@/lib/tagged-content";
+import { cached, CACHE_MS } from "@/lib/ttlCache";
+import { overrideUsersFor } from "@/lib/overrideUsers";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -87,6 +89,9 @@ export async function GET(req: NextRequest) {
     // Board-tagged content already shown inside a subject (lib/tagged-content)
     // — not "loose", so it stays out of the onlyLoose strip.
     let placedIds = new Set<string>();
+    // Students with the same enrolment, program and section (and no personal
+    // override) get the same list — it is worked out once and shared.
+    let shareKey: string | null = null;
     if (isStudent) {
       // Catalog = own + granted courses; load folders across every owner org so
       // granted (cross-org) course subtrees resolve. Enrollment union (direct +
@@ -99,6 +104,8 @@ export async function GET(req: NextRequest) {
       // Restrict to the subtree of enrolled courses. No enrollment => empty set.
       allowedFolderIds = Array.from(accessibleFolderIds(folders, enrollment, orgId));
       studentSectionIds = enrollment.studentSectionIds;
+      if (!(await overrideUsersFor(db, orgId)).has(session!.id))
+        shareKey = [orgId, typeParam || "", onlyLoose ? 1 : 0, [...enrollment.enrolledRoots].sort().join(","), [...enrollment.studentProgramIds].sort().join(","), [...studentSectionIds].sort().join(",")].join("|");
       if (onlyLoose) {
         const placed = await loadPlacedContent(db, {
           orgId,
@@ -111,6 +118,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const build = async (): Promise<LibraryItem[]> => {
     const filter: Record<string, unknown> = { recordState: "ACTIVE" };
     if (allowedFolderIds) {
       // Two independent grants: content inside a course folder the student is
@@ -185,6 +193,9 @@ export async function GET(req: NextRequest) {
     // (how ever few) always buried every video behind them regardless of
     // which was newer. Re-sort the merged list by real recency.
     items.sort((a, b) => b.lastUpdated - a.lastUpdated);
+    return items;
+    };
+    const items = shareKey ? await cached(`library:${shareKey}`, CACHE_MS, build) : await build();
 
     return NextResponse.json(
       { items, orgId },

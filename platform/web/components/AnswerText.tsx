@@ -73,6 +73,7 @@ function readable(tex: string): string {
 // so the rendered math HTML can be substituted back in after everything
 // else has been escaped/structured.
 const MARK = "\u0001AIRAMATH\u0001";
+const FENCE = "\u0001AIRACODE\u0001";
 
 // Pulled out to its own pass over the FULL text, before any line-splitting.
 // Bug found live: a model wrapped a display equation as "\(\n...\n\)" (the
@@ -145,7 +146,13 @@ function renderInline(line: string, lookup: string[]): string {
 
 function renderToHtml(input: string): string {
   if (!input) return "";
-  const { text: withPlaceholders, lookup } = extractMath(wrapBareMath(normalizeDelimiters(cleanChars(input))));
+  // ```code blocks```: taken out first (a $ or * inside them is just text), drawn as a code box
+  const fences: string[] = [];
+  const noFences = cleanChars(input).replace(/```[a-zA-Z0-9]*[ \t]*\n?([\s\S]*?)```/g, (_m, code: string) => {
+    fences.push(code.replace(/\s+$/, "").replace(/^\n+/, ""));
+    return `\n${FENCE}${fences.length - 1}${FENCE}\n`;
+  });
+  const { text: withPlaceholders, lookup } = extractMath(wrapBareMath(normalizeDelimiters(noFences)));
   const lines = withPlaceholders.split("\n");
   const html: string[] = [];
   let listBuffer: { type: "ol" | "ul"; items: string[] } | null = null;
@@ -171,6 +178,13 @@ function renderToHtml(input: string): string {
 
   for (const raw of lines) {
     const line = raw.trim();
+    const fence = line.match(new RegExp(`^${FENCE}(\\d+)${FENCE}$`));
+    if (fence) {
+      flushList();
+      flushTable();
+      html.push(`<pre class="my-1 overflow-x-auto rounded bg-slate-100 p-2 text-[0.85em] leading-snug"><code>${escapeHtml(fences[Number(fence[1])] ?? "")}</code></pre>`);
+      continue;
+    }
     // markdown table: | a | b | rows, with a |---|---| divider
     if (/^\|.*\|$/.test(line)) {
       flushList();

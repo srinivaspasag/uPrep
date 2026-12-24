@@ -26,10 +26,13 @@ export async function POST(req: NextRequest) {
 
   try {
     const stored = await saveUpload(file);
+    // kind=watermark: the picture used as the faint PDF watermark (the logo
+    // itself stays the header logo).
+    const field = String(form?.get("kind") || "") === "watermark" ? "watermarkUrl" : "logoUrl";
     const db = await getDb();
     const result = await db
       .collection("organizations")
-      .updateOne({ _id: new ObjectId(orgId) }, { $set: { logoUrl: stored.url, lastUpdated: Date.now() } });
+      .updateOne({ _id: new ObjectId(orgId) }, { $set: { [field]: stored.url, lastUpdated: Date.now() } });
     // The file write to disk can succeed independently of the DB write — do
     // NOT report success unless the org doc was actually matched, or the
     // caller sees a logo that "uploaded fine" but never actually persisted.

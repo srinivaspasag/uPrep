@@ -1,5 +1,5 @@
 import type { Paper, PaperQuestion } from "@/lib/testPaper";
-import { loadLogo, save } from "@/lib/resultSheetExport";
+import { loadLogo, save, excelBanner } from "@/lib/resultSheetExport";
 
 // Download a test as Word or Excel: question paper, answer key, solutions,
 // or all three. (PDF is the printable page's Print → Save as PDF.)
@@ -400,13 +400,17 @@ export async function downloadExcel(p: Paper, mode: PaperMode) {
   await preload(p);
   const wb = new ExcelJS.Workbook();
   const all = p.sections.flatMap((s) => s.questions.map((q) => ({ s: s.name, q })));
+  const logo = await loadLogo(p.org.logoUrl);
+  let OFF = 0; // rows taken by the logo banner above the header row
   const head = (ws: any, cols: { header: string; width: number }[]) => {
-    ws.columns = cols.map((c) => ({ header: c.header, width: c.width }));
-    const r = ws.getRow(1);
+    ws.columns = cols.map((c) => ({ width: c.width }));
+    OFF = excelBanner(wb, ws, logo) ? 1 : 0;
+    ws.addRow(cols.map((c) => c.header));
+    const r = ws.getRow(1 + OFF);
     r.font = { bold: true, color: { argb: "FFFFFFFF" } };
     r.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
     r.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    ws.views = [{ state: "frozen", ySplit: 1 }];
+    ws.views = [{ state: "frozen", ySplit: 1 + OFF }];
   };
 
   // Answer Key — always
@@ -420,7 +424,7 @@ export async function downloadExcel(p: Paper, mode: PaperMode) {
     { header: "Marks (−)", width: 10 },
   ]);
   for (const { s, q } of all) key.addRow([q.n, s, q.type === "NUMERIC" ? "Numerical" : q.type === "MCQ" ? "Multi-correct" : q.type === "SCQ" ? "Single" : q.type, answerLabel(q), q.positive, q.negative]);
-  key.eachRow((r: any, i: number) => i > 1 && (r.alignment = { horizontal: "center" }));
+  key.eachRow((r: any, i: number) => i > 1 + OFF && (r.alignment = { horizontal: "center" }));
 
   if (mode !== "key") {
     const withAns = mode !== "question";
@@ -436,7 +440,7 @@ export async function downloadExcel(p: Paper, mode: PaperMode) {
     ];
     head(ws, cols);
     const PX = 7; // px per column-width unit (approx.)
-    let rowNo = 1;
+    let rowNo = 1 + OFF;
     for (const { s, q } of all) {
       rowNo++;
       const row = ws.getRow(rowNo);

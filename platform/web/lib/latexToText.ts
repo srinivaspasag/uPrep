@@ -167,9 +167,30 @@ const MATH_SPAN = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)|\\\[([\s
 const HAS_LATEX = /\\[a-zA-Z]+|[\^_]\{/;
 
 // Plain-text version of a whole answer. Pictures (![photo](/uploads/..)) are left untouched.
+// The simple HTML the model sometimes writes (<b>word</b>, H<sub>2</sub>O, <br>, <ul><li>..): the
+// Android app cannot draw it, so it becomes plain text.
+function htmlToText(t: string): string {
+  return t
+    .replace(/<sub>([^<]*)<\/sub>/gi, (_m, x: string) => mapAll(x, SUB) ?? `_${x}`)
+    .replace(/<sup>([^<]*)<\/sup>/gi, (_m, x: string) => mapAll(x, SUP) ?? `^${x}`)
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(?:p|ul|ol)>/gi, "\n")
+    .replace(/<li>/gi, "\n- ")
+    .replace(/<\/li>/gi, "")
+    .replace(/<\/?(?:b|i|u|em|strong|code)>/gi, "");
+}
+
+// bold/italic marks the app's own cleanup leaves behind (**a *b***, *word*); 2*3 stays
+function dropMarks(t: string): string {
+  return t
+    .replace(/\*{2,3}(?=\S)/g, "")
+    .replace(/(?<=\S)\*{2,3}(?=$|[\s)\].,;:!?])/gm, "")
+    .replace(/(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g, "$1");
+}
+
 export function latexToText(input: string): string {
   if (!input) return input;
-  let s = String(input).replace(/\\\\(?=[a-zA-Z,;:!])/g, "\\"); // a doubled backslash: \\Omega -> \Omega
+  let s = htmlToText(String(input)).replace(/\\\\(?=[a-zA-Z,;:!])/g, "\\"); // a doubled backslash: \\Omega -> \Omega
   return s
     .split(/(!\[[^\]\n]*\]\([^)\s]*\))/g)
     .map((part) => {
@@ -180,7 +201,8 @@ export function latexToText(input: string): string {
         .split("\n")
         .map((line) => (HAS_LATEX.test(line) ? conv(line) : line))
         .join("\n")
-        .replace(/\$(?!\d)/g, ""); // a $ left over (a formula cut off by the AI), not a price like $5
+        .replace(/\$(?!\d)/g, "") // a $ left over (a formula cut off by the AI), not a price like $5
+        .replace(/^(.*)$/gm, (line) => dropMarks(line));
     })
     .join("");
 }

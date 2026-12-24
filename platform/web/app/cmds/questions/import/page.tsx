@@ -146,6 +146,7 @@ export default function BulkImportQuestionsPage() {
       return n;
     });
   const [importing, setImporting] = useState(false);
+  const [missingPopup, setMissingPopup] = useState(false);
   const [result, setResult] = useState<{ done: number; failed: number; errors: string[] } | null>(null);
   const [extracting, setExtracting] = useState<"questions" | "answers" | "solutions" | null>(null);
   const [extractError, setExtractError] = useState("");
@@ -315,6 +316,10 @@ export default function BulkImportQuestionsPage() {
   function removeRow(i: number) {
     setRows((prev) => (prev ? prev.filter((_, idx) => idx !== i) : prev));
   }
+
+  // A question needs its answer to be saved: the option letter, or the number for numerical-answer ones.
+  const hasAnswer = (r: ParsedRow) => (r.layout === "numerical" ? /^-?\d+(\.\d+)?$/.test((r.numericAnswer || "").trim()) : LETTERS.indexOf((r.correctLetter || "").toLowerCase()) !== -1);
+  const missingCount = rows ? (forTest ? rows.filter((_, k) => !excluded.has(k)) : rows).filter((r) => !hasAnswer(r)).length : 0;
 
   async function importAll() {
     if (!rows || !session) return;
@@ -583,7 +588,8 @@ export default function BulkImportQuestionsPage() {
                   {extractNote.text}
                 </p>
               ) : (
-                <p className="mt-1 text-xs text-slate-400">
+                <p className={`mt-1 text-xs ${answerKeyText.trim() ? "text-slate-400" : "font-medium text-amber-700"}`}>
+                  {answerKeyText.trim() ? "" : "Add the answer key here too — a question can't be saved without its answer. "}
                   Upload a file or paste directly, e.g. "1] c Sol: ...", a bare list "1] c", or an Excel key (Q.No | 1-4 or
                   A-D).
                 </p>
@@ -676,6 +682,17 @@ export default function BulkImportQuestionsPage() {
               ← Back to paste
             </button>
           </div>
+
+          {missingCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200" data-testid="missing-answers">
+              <span>
+                <b>{missingCount} of {rows.length} questions have no answer.</b> A question can&apos;t be saved without its answer — upload the answer key, or type the answers below.
+              </span>
+              <button onClick={() => setStep("input")} className="rounded bg-red-600 px-3 py-1.5 font-medium text-white">
+                Add the answer key
+              </button>
+            </div>
+          )}
 
           {rows.some((r) => r.section) && (
             <div className="flex flex-wrap gap-2 text-xs">
@@ -949,7 +966,7 @@ export default function BulkImportQuestionsPage() {
 
           <div className="flex items-center gap-3">
             <button
-              onClick={importAll}
+              onClick={() => (missingCount > 0 ? setMissingPopup(true) : importAll())}
               disabled={importing || rows.length === 0 || (!!forTest && excluded.size >= rows.length)}
               className="rounded-md bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
@@ -961,6 +978,41 @@ export default function BulkImportQuestionsPage() {
                 ? `Create test with ${rows.length - excluded.size} questions`
                 : `Import ${rows.length} question${rows.length === 1 ? "" : "s"}`}
             </button>
+          </div>
+        </div>
+      )}
+
+      {missingPopup && rows && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="missing-popup">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold text-slate-800">{missingCount === (forTest ? rows.length - excluded.size : rows.length) ? "No answers found" : "Some questions have no answer"}</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              {missingCount} of {forTest ? rows.length - excluded.size : rows.length} questions have no answer, and a question can&apos;t be saved without one. They will be skipped.
+              Upload the answer key (the &quot;Answer key / solutions&quot; box) or type the answers, then import.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                onClick={() => {
+                  setMissingPopup(false);
+                  setStep("input");
+                }}
+                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white"
+                data-testid="popup-add-key"
+              >
+                Add the answer key
+              </button>
+              {missingCount < (forTest ? rows.length - excluded.size : rows.length) && (
+                <button
+                  onClick={() => {
+                    setMissingPopup(false);
+                    importAll();
+                  }}
+                  className="rounded px-4 py-2 text-sm text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50"
+                >
+                  Import only those with answers
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

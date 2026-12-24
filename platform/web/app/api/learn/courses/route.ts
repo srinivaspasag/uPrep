@@ -14,6 +14,8 @@ import { resolveCourseCatalog, catalogOwnerOrgs } from "@/lib/grants";
 import { resolveStudentEnrollment, resolveAllProgramGroups } from "@/lib/enrollment";
 import { loadPlacedContent, placedGrantFor, PLACED_PUBLISHED, type PlacedItem } from "@/lib/tagged-content";
 import { missedTestsFor } from "@/lib/missedTests";
+import { cached, CACHE_MS } from "@/lib/ttlCache";
+import { overrideUsersFor } from "@/lib/overrideUsers";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -255,7 +257,18 @@ export async function GET(req: NextRequest) {
             { visibleSectionIds: { $in: studentSectionIds } },
           ],
         };
-    const countIn = async (rootId: string, subtree: string[]) => {
+    // Students whose content visibility has an individual override (published
+    // to / hidden from them personally). Everyone else's counts depend only on
+    // their program and section, so those counts are shared (cached) — 500
+    // students opening the dashboard together no longer run 500 x 4 x subjects
+    // count queries. Worked out once per CACHE_MS.
+    const overrideUsers = staff ? new Set<string>() : await overrideUsersFor(db, orgId);
+    const groupKey = staff
+      ? "staff"
+      : [...studentProgramIds].sort().join(",") + "|" + [...studentSectionIds].sort().join(",") + "|" + (overrideUsers.has(session.id) ? session.id : "");
+    const countIn = (rootId: string, subtree: string[]) =>
+      cached(`counts:${orgId}:${rootId}:${subtree.length}:${groupKey}`, CACHE_MS, () => countInUncached(rootId, subtree));
+    const countInUncached = async (rootId: string, subtree: string[]) => {
       const [videoCount, documentCount, bookCount, testCount] = await Promise.all(
         ["videos", "documents", "books", "tests"].map((c) =>
           db.collection(c).countDocuments({ folderId: { $in: subtree }, recordState: "ACTIVE", ...visClause } as any)

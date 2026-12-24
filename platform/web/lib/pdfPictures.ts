@@ -489,7 +489,10 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
     // ---- 3. question numbers ---------------------------------------------
     type Cand = { num: number; fi: number; item: Item; line: Line; rel: number };
     const cands: Cand[] = [];
-    const NUM = /^(?:Q\.?\s*)?(\d{1,3})\s*[.):]?(?:\s|$)/i;
+    const NUM = /^(?:(?:Q\.?|Question)\s*)?(\d{1,3})\s*[.):]?(?:\s|$)/i;
+    // "(12)" numbering — only when some line starts "(N)" for N ≥ 5 (option
+    // labels stop at 4) and the paper has no plain "1." / "2." numbering.
+    const NUMP = /^\((\d{1,3})\)(?:\s|$)/;
     // left edge of the text in each column (doc-wide), so a number's margin
     // compares across columns
     const sideOf = (fi: number) => (twoCol ? fi % 2 : 0);
@@ -524,9 +527,18 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       ((!digitOptions && parenStarts.length >= 2) ||
       (parenStarts.some((m) => +m[1] >= 5) &&
       parenStarts.filter((m) => m[1] === "1").length <= 1 + frames.reduce((n, f) => n + f.lines.filter((l) => /\bSECTION\b|^(PART|PHYSICS|CHEMISTRY|MATHEMATICS|MATHS|BIOLOGY|BOTANY|ZOOLOGY)\b/i.test(l.text) && l.text === l.text.toUpperCase()).length, 0)));
+    const bracketStarts = frames.flatMap((f) => f.lines.map((l) => l.items[0].s.trim().match(NUMP)).filter(Boolean)) as RegExpMatchArray[];
+    const bracketNums = !(plainNums.has("1") && plainNums.has("2")) && bracketStarts.filter((m) => +m[1] >= 5).length >= 2;
     for (let fi = 0; fi < frames.length; fi++)
       for (const l of frames[fi].lines) {
         const it = l.items[0];
+        if (bracketNums) {
+          const bm = it.s.trim().match(NUMP);
+          if (bm) {
+            cands.push({ num: parseInt(bm[1], 10), fi, item: it, line: l, rel: it.x - sideLeft[sideOf(fi)] });
+            continue;
+          }
+        }
         const m = it.s.trim().match(NUM);
         if (!m) continue;
         // "12." / "Q12" / "12" alone — never an option label like "(1)", nor
@@ -617,15 +629,19 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
 
     // Option labels: "1)", "(1)", "a)", "(a)", "A)", "(A)" — at the start of a
     // text run, or inside one after a gap ("1) 0.58  2) 0.67").
-    const splitOptions = async (
+    const splitOptionsOnce = async (
       pieces: Piece[],
-      regionLines: { piece: number; line: Line }[]
+      regionLines: { piece: number; line: Line }[],
+      // second try for papers that number options "1." "2." "3." "4." (the
+      // first try treats "1." as a question number, never an option label)
+      allowDot = false
     ): Promise<{ ok: true; piece: number; stemEnd: number; options: Buffer[] } | { ok: false; why: string }> => {
       type Lab = { k: number; style: string; piece: number; x: number; end: number; top: number; base: number; h: number; lineStart: boolean; merged: boolean };
       const labs: Lab[] = [];
       // "1)" "(1)" "a)" "(a)" "A)" "(A)", bracketed "[A]" "[a]" "[1]", and
       // "A." "a." (letters only: "1." is a question number).
-      const LAB = /(^|\s)([(\[]?)([1-4]|[a-d]|[A-D])([)\].])(?=\s|$)/g;
+      const LAB = /(^|\s)([(\[]?)(iv|iii|ii|i|[1-4]|[a-d]|[A-D])([)\].])(?=\s|$)/g;
+      const ROMAN: Record<string, number> = { i: 1, ii: 2, iii: 3, iv: 4 };
       for (const { piece, line } of regionLines) {
         // text on this line since the last label — used to tell a bracket
         // that closes "(−4x + 4)" from the option label "4)"
@@ -641,7 +657,7 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
             if (open === "(" && close !== ")") continue;
             if (open === "[" && close !== "]") continue;
             if (!open && close === "]") continue;
-            if (close === "." && (open || /\d/.test(m[3]))) continue;
+            if (close === "." && (open || (/\d/.test(m[3]) && !allowDot) || ROMAN[m[3]])) continue;
             // "3)" that closes a bracket opened earlier is option TEXT, not a
             // label: "(0, 3)" in NEET GT-01 Q44 was taken for label 3), and
             // "(−4x + 4)î" for label 4) — in equations the "(" and the "4)"
@@ -651,14 +667,14 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
               if ((before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length) continue;
             }
             sinceLabel = "";
-            from = idx + open.length + 2;
+            from = idx + open.length + m[3].length + 1;
             const lineStart = !prev && !it.s.slice(0, idx).trim();
-            const len = open.length + 2;
             const ch = m[3];
-            const k = /\d/.test(ch) ? +ch : ch.toLowerCase().charCodeAt(0) - 96;
-            const style = open + (/\d/.test(ch) ? "1" : /[a-d]/.test(ch) ? "a" : "A") + close;
+            const len = open.length + ch.length + 1;
+            const k = ROMAN[ch] ? ROMAN[ch] : /\d/.test(ch) ? +ch : ch.toLowerCase().charCodeAt(0) - 96;
+            const style = open + (ROMAN[ch] ? "r" : /\d/.test(ch) ? "1" : /[a-d]/.test(ch) ? "a" : "A") + close;
             const per = it.w / Math.max(1, it.s.length);
-            labs.push({ k, style, piece, x: it.x + per * idx, end: it.x + per * (idx + len), top: it.y, base: it.base, h: it.h, lineStart, merged: idx > 0 });
+            labs.push({ k, style, piece, x: it.x + per * idx, end: it.x + per * (idx + len), top: it.y, base: it.base, h: it.h, lineStart, merged: idx > 0 || !!ROMAN[ch] });
           }
           sinceLabel += it.s.slice(from) + " ";
         }
@@ -855,7 +871,7 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
       }
       if (lost > 12) return `${lost} printed pixels fell outside the pictures`;
       // a text run is cut through when no single picture holds all its print
-      const LABEL = /\s(\(([1-4]|[a-dA-D])\)|\[([1-4]|[a-dA-D])\]|([1-4]|[a-dA-D])\)|[a-dA-D]\.)\s/;
+      const LABEL = /\s(\(([1-4]|[a-dA-D]|iv|iii|ii|i)\)|\[([1-4]|[a-dA-D])\]|([1-4]|[a-dA-D]|iv|iii|ii|i)\)|[a-dA-D]\.|[1-4]\.)\s/;
       for (const { piece, line } of regionLines)
         for (const it of line.items) {
           if (skip.has(it) || LABEL.test(` ${it.s} `)) continue;
@@ -922,10 +938,10 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
 
       // erase the printed question number ("12.") from the picture
       const numBox = { x0: a.item.x - 2, y0: a.item.y - 2, x1: a.item.x + a.item.w + 2, y1: a.item.y + a.item.h + 2 };
-      if (!/^(?:Q\.?\s*)?\d{1,3}\s*[.):]?$/i.test(a.item.s.trim())) {
+      if (!/^(?:(?:Q\.?|Question)\s*)?\(?\d{1,3}\)?\s*[.):]?$/i.test(a.item.s.trim())) {
         // number merged with the first words in one text run: erase only the
         // number's share of the run's width
-        const m = a.item.s.match(/^\s*(?:Q\.?\s*)?\d{1,3}\s*[.):]?/i)!;
+        const m = a.item.s.match(/^\s*(?:(?:Q\.?|Question)\s*)?\(?\d{1,3}\)?\s*[.):]?/i)!;
         numBox.x1 = a.item.x + (a.item.w * m[0].trimEnd().length) / a.item.s.length + 1;
       }
 
@@ -964,7 +980,11 @@ export async function cutPdf(buf: Buffer, kind: "questions" | "solutions" = "que
 
       // ---- 5. options ---------------------------------------------------------
       cuts = [];
-      const split = await splitOptions(pieces, regionLines);
+      let split = await splitOptionsOnce(pieces, regionLines, false);
+      if (!split.ok && /no options printed|labels 1\)–4\) not found/.test(split.why)) {
+        const again = await splitOptionsOnce(pieces, regionLines, true);
+        if (again.ok) split = again;
+      }
       if (!split.ok) {
         await whole(split.why);
         continue;
