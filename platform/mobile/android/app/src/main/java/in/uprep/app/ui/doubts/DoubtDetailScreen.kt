@@ -144,7 +144,7 @@ private fun AnswerBubble(answer: DoubtAnswer) {
             Text(if (answer.isAi) "✨ Aira" else if (answer.isMine) "You" else answer.userName, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(4.dp))
             val steps = answer.steps
-            if (!answer.isAi || steps == null || steps.size <= 1) TextWithPhotos(if (answer.isAi && steps?.size == 1) steps[0].body else answer.content)
+            if (!answer.isAi || steps == null || steps.size <= 1) TextWithPhotos(if (answer.isAi && steps?.size == 1) steps[0].body else answer.content, math = answer.isAi)
             if (answer.isAi && answer.lowConfidence) {
                 Text("⚠ Aira isn't fully sure about this — please check with your teacher.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
             }
@@ -153,7 +153,7 @@ private fun AnswerBubble(answer: DoubtAnswer) {
                 steps.forEachIndexed { i, step ->
                     Column(Modifier.padding(top = 6.dp)) {
                         Text("Step ${i + 1}: ${plainAnswer(step.title)}", style = MaterialTheme.typography.labelMedium)
-                        Text(plainAnswer(step.body), style = MaterialTheme.typography.bodySmall)
+                        AiMathText(step.body, sizeSp = 13f)
                     }
                 }
             }

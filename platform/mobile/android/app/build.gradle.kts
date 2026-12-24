@@ -22,8 +22,8 @@ android {
         applicationId = "in.uprep.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 17
-        versionName = "1.16"
+        versionCode = 18
+        versionName = "1.17"
     }
 
     signingConfigs {
@@ -102,6 +102,13 @@ dependencies {
 
     // Image loading (course/content thumbnails).
     implementation("io.coil-kt:coil-compose:2.6.0")
+
+    // Formulas in Aira's answers: drawn natively (no WebView) — Markwon + JLaTeXMath
+    implementation("io.noties.markwon:core:4.6.2")
+    implementation("io.noties.markwon:ext-latex:4.6.2")
+    implementation("io.noties.markwon:inline-parser:4.6.2")
+    implementation("io.noties.markwon:ext-tables:4.6.2")
+    implementation("ru.noties:jlatexmath-android-font-greek:0.2.0")  // Greek letters (π, Ω, λ, α ...)
 
     // SD-card offline reader: browsing a removable card's folder (Storage
     // Access Framework) needs DocumentFile — plain java.io.File paths aren't

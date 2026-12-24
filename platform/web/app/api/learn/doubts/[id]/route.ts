@@ -102,7 +102,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     // The Android app shows answers as plain text (no formula drawing), so it gets the
     // formulas already turned into readable symbols: \frac{1+\sqrt{5}}{2} -> (1+√5)/2.
     // The website draws formulas itself and gets the text as written.
-    const forApp = /okhttp/i.test(req.headers.get("user-agent") || "");
+    // App versions that draw formulas themselves say so with X-UPrep-Math: latex and get the original text.
+    const forApp = /okhttp/i.test(req.headers.get("user-agent") || "") && req.headers.get("x-uprep-math") !== "latex";
     const txt = (t: string) => (forApp ? latexToText(t) : t);
 
     return NextResponse.json({
