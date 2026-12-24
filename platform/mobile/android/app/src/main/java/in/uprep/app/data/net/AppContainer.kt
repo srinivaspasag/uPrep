@@ -26,6 +26,9 @@ class AppContainer(context: Context) {
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        // This app version draws formulas itself, so the server sends the original LaTeX
+        // (older versions, without this header, get readable symbols instead).
+        .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("X-UPrep-Math", "latex").build()) }
         // Network interceptor, not application: the Cookie header is only
         // added after application interceptors run (OkHttp's BridgeInterceptor).
         .addNetworkInterceptor(SessionExpiry.interceptor)

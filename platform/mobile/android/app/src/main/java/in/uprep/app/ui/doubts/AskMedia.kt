@@ -159,9 +159,15 @@ fun plainAnswer(s: String): String =
 
 /** Text with photos: "…![photo](/uploads/x.jpg)…" → text and the pictures. */
 @Composable
-fun TextWithPhotos(content: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface) {
-    val text = plainAnswer(PIC.replace(content, ""))
-    if (text.isNotEmpty()) Text(text, color = color)
+fun TextWithPhotos(content: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface, math: Boolean = false) {
+    // math = Aira's answers: formulas typeset natively (AiMathText); everything else stays plain text
+    if (math) {
+        val aiText = PIC.replace(content, "").trim()
+        if (aiText.isNotEmpty()) AiMathText(aiText, color = color)
+    } else {
+        val text = plainAnswer(PIC.replace(content, ""))
+        if (text.isNotEmpty()) Text(text, color = color)
+    }
     PIC.findAll(content).forEach { m ->
         AsyncImage(
             model = NetworkConfig.BASE_URL + m.groupValues[1],
